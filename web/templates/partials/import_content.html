@@ -57,7 +57,7 @@
         <div class="mt-4 space-y-2">
             {% for r in results %}
             <div class="text-sm {{ 'text-red-500' if r.error else 'text-green-600 dark:text-green-400' }}">
-                {{ r.filename }}: {{ r.error if r.error else '%d new, %d skipped, %d flagged'|format(r.new_count, r.skipped_count, r.flagged_count) }}
+                {{ r.filename }}: {{ r.error if r.error else '%d new, %d skipped, %d flagged'|format(r.new_count, r.skipped_count, r.flagged_count) }}{% if r.account_name and not r.error %} → {{ r.account_name }}{% endif %}
             </div>
             {% endfor %}
             {% if classified_count %}

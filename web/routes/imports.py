@@ -1,5 +1,7 @@
 import os
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -11,7 +13,7 @@ from fintrack.insights.alerts import get_import_alerts
 from fintrack.ledger.classifier import classify_and_cache
 from fintrack.ledger.duplicate_scan import scan_for_duplicates
 from fintrack.ledger.importer import run_import
-from fintrack.ledger.importer.ofx import extract_ofx_metadata
+from fintrack.ledger.importer.match import match_files
 from fintrack.ledger.repository.accounts import add_account, list_accounts
 from fintrack.ledger.repository.duplicates import (
     DUPLICATE_STATUSES,
@@ -49,14 +51,81 @@ def index():
     )
 
 
+@contextmanager
+def saved_uploads(files) -> Iterator[list[tuple[str, str]]]:
+    """Save uploaded files to temp paths; yields [(tmp_path, filename)] and
+    removes the copies afterwards."""
+    saved: list[tuple[str, str]] = []
+    try:
+        for f in files:
+            with tempfile.NamedTemporaryFile(
+                delete=False, suffix=Path(f.filename).suffix
+            ) as tmp:
+                saved.append((tmp.name, f.filename))
+                f.save(tmp.name)
+        yield saved
+    finally:
+        for path, _ in saved:
+            os.unlink(path)
+
+
+def _int_or_none(value: str | None) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except ValueError:
+        return None
+
+
+def _per_file(values: list, count: int) -> list:
+    """Spread form values over `count` files: one value per file, or a single
+    value for every file (a lone select, or a script naming one account)."""
+    if len(values) == count:
+        return values
+    if len(values) == 1:
+        return values * count
+    return [None] * count
+
+
+def import_files(
+    conn, saved: list[tuple[str, str]], account_ids: list[int]
+) -> tuple[list[dict], tuple[int, str | None]]:
+    """Import each saved (path, filename) into its account, then classify the
+    new merchants. Returns one result dict per file (with its filename and
+    account_id) and the classifier's (count, warning)."""
+    results = []
+    new_merchants: set[str] = set()
+    for (path, name), account_id in zip(saved, account_ids):
+        if os.path.getsize(path) == 0:
+            result = {
+                "error": "file arrived empty — the browser couldn't "
+                "read it. Re-select the file and try again."
+            }
+        else:
+            result = run_import(conn, path, account_id, filename=name)
+        result["filename"] = name
+        result["account_id"] = account_id
+        results.append(result)
+        if not result.get("error"):
+            new_merchants.update(result.get("new_merchants", []))
+    classified = (0, None)
+    if new_merchants:
+        classified = classify_and_cache(conn, list(new_merchants))
+    return results, classified
+
+
 @bp.route("/import/upload", methods=["POST"])
 def upload():
     files = [f for f in request.files.getlist("files") if f.filename]
-    account_id = request.form.get("account_id", type=int)
+    account_ids = _per_file(
+        [_int_or_none(v) for v in request.form.getlist("account_id")], len(files)
+    )
 
     missing = [
         label
-        for label, ok in (("a statement file", files), ("an account", account_id))
+        for label, ok in (
+            ("a statement file", files),
+            ("an account", files and any(account_ids)),
+        )
         if not ok
     ]
     if missing:
@@ -76,46 +145,27 @@ def upload():
             f"The upload didn't include {' or '.join(missing)}. "
             "Please re-select the file and account, then import again."
         )
+    if not all(account_ids):
+        return _render_upload_error("Choose an account for each file.")
 
     engine = current_app.config["engine"]
-    results = []
-
     with engine.connect() as conn:
-        all_new_merchants = set()
-
-        for f in files:
-            suffix = Path(f.filename).suffix
-            tmp_path = None
-            try:
-                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                    tmp_path = tmp.name
-                    f.save(tmp_path)
-                if os.path.getsize(tmp_path) == 0:
-                    result = {
-                        "error": "file arrived empty — the browser couldn't "
-                        "read it. Re-select the file and try again."
-                    }
-                else:
-                    result = run_import(conn, tmp_path, account_id, filename=f.filename)
-            finally:
-                if tmp_path:
-                    os.unlink(tmp_path)
-            result["filename"] = f.filename
-            results.append(result)
-            if not result.get("error"):
-                all_new_merchants.update(result.get("new_merchants", []))
-
-        # Classify new merchants
-        classified_count = 0
-        classify_warning = None
-        if all_new_merchants:
-            classified_count, classify_warning = classify_and_cache(
-                conn, list(all_new_merchants)
-            )
-
-        # Re-fetch staging imports
-        staging = get_staging_imports(conn, g.snapshot_id)
         accounts = list_accounts(conn, g.snapshot_id)
+        known = {a["id"] for a in accounts}
+        if not set(account_ids) <= known:
+            return _render_upload_error(
+                "One of the chosen accounts isn't in this snapshot. "
+                "Reload the page and choose again."
+            )
+        with saved_uploads(files) as saved:
+            results, (classified_count, classify_warning) = import_files(
+                conn, saved, account_ids
+            )
+        staging = get_staging_imports(conn, g.snapshot_id)
+
+    names = {a["id"]: a["name"] for a in accounts}
+    for r in results:
+        r["account_name"] = names.get(r["account_id"])
 
     template = (
         "partials/import_content.html"
@@ -160,73 +210,56 @@ def _render_upload_error(message: str):
     )
 
 
-def _match_account(accounts: list[dict], meta) -> int | None:
-    """Match OFX metadata to exactly one existing account, conservatively.
-
-    A candidate must have a case-insensitively matching institution and an
-    exactly matching account_type. If the OFX exposes an account number, the
-    candidates are further narrowed to accounts whose name contains its last
-    4 digits (users fold partials into names by convention, e.g. "...7890").
-    Only returns a match when exactly one confident candidate remains —
-    ambiguous or empty results return None so the caller falls back to
-    whatever the user had already selected.
-    """
-    if not meta or not meta.get("institution"):
-        return None
-    institution = meta["institution"].strip().lower()
-    account_type = meta.get("account_type")
-    candidates = [
-        a
-        for a in accounts
-        if (a.get("institution") or "").strip().lower() == institution
-        and a.get("account_type") == account_type
-    ]
-    if not candidates:
-        return None
-    last4 = (meta.get("last4") or "").strip()
-    if last4:
-        narrowed = [a for a in candidates if last4 in (a.get("name") or "")]
-        if narrowed:
-            candidates = narrowed
-    if len(candidates) == 1:
-        return candidates[0]["id"]
-    return None
+def _render_panel(
+    accounts,
+    file_rows=None,
+    *,
+    meta=None,
+    selected_account_id=None,
+    show_create=False,
+    error=None,
+):
+    return render_template(
+        "partials/account_panel.html",
+        accounts=accounts,
+        file_rows=file_rows or [],
+        meta=meta,
+        selected_account_id=selected_account_id,
+        show_create=show_create,
+        error=error,
+    )
 
 
 @bp.route("/import/detect-account", methods=["POST"])
 def detect_account():
-    file = request.files.get("files")
-    # The currently selected account, if any, so a low-confidence (or failed)
-    # match never clobbers a choice the user already made.
-    prev_account_id = request.form.get("account_id", type=int)
-    meta = None
-
-    if file and file.filename:
-        suffix = Path(file.filename).suffix.lower()
-        if suffix in (".ofx", ".qfx"):
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                tmp_path = tmp.name
-                file.save(tmp_path)
-            try:
-                meta = extract_ofx_metadata(tmp_path)
-            finally:
-                os.unlink(tmp_path)
-
-    engine = current_app.config["engine"]
-    with engine.connect() as conn:
-        accounts = list_accounts(conn, g.snapshot_id)
-
-    matched_id = _match_account(accounts, meta)
-    selected_account_id = matched_id if matched_id is not None else prev_account_id
-
-    return render_template(
-        "partials/account_panel.html",
-        accounts=accounts,
-        meta=meta,
-        selected_account_id=selected_account_id,
-        show_create=(len(accounts) == 0),
-        error=None,
+    """Pick an account for each picked file (#145), keeping the user's current
+    choice for any file without a single clear match."""
+    files = [f for f in request.files.getlist("files") if f.filename]
+    prev = _per_file(
+        [_int_or_none(v) for v in request.form.getlist("account_id")], len(files)
     )
+    engine = current_app.config["engine"]
+    with engine.connect() as conn, saved_uploads(files) as saved:
+        accounts = list_accounts(conn, g.snapshot_id)
+        matches = match_files(conn, g.snapshot_id, saved)
+
+    known = {a["id"] for a in accounts}
+    rows = []
+    for (facts, match), prev_id in zip(matches, prev):
+        rows.append(
+            {
+                "filename": facts["filename"],
+                "account_id": match.account_id
+                or (prev_id if prev_id in known else None),
+                "reason": match.reason if match.account_id else None,
+                "meta": facts["meta"],
+            }
+        )
+    # Prefill a new account from the first file nothing matched.
+    unmatched = [r["meta"] for r in rows if r["meta"] and not r["account_id"]]
+    metas = [r["meta"] for r in rows if r["meta"]]
+    meta = (unmatched or metas or [None])[0]
+    return _render_panel(accounts, rows, meta=meta, show_create=(len(accounts) == 0))
 
 
 def _render_batch(conn, import_id):
@@ -325,56 +358,55 @@ VALID_ACCOUNT_TYPES = set(ACCOUNT_TYPE_VALUES)
 
 @bp.route("/import/accounts", methods=["POST"])
 def create_account():
-    """Create an account from the import page's account panel."""
+    """Create an account from the import page's account panel.
+
+    The panel's per-file rows come along (file_name / account_id /
+    match_reason, in order) so they survive the re-render; the new account
+    goes to every file without one (or to the only file).
+    """
     name = request.form.get("acct_name", "").strip()
     institution = request.form.get("acct_institution", "").strip()
     account_type = request.form.get("acct_type", "checking")
     if account_type not in VALID_ACCOUNT_TYPES:
         account_type = "checking"
 
+    file_names = request.form.getlist("file_name")
+    picks = _per_file(
+        [_int_or_none(v) for v in request.form.getlist("account_id")],
+        len(file_names),
+    )
+    reasons = _per_file(request.form.getlist("match_reason"), len(file_names))
+    rows = [
+        {"filename": f, "account_id": a, "reason": r or None}
+        for f, a, r in zip(file_names, picks, reasons)
+    ]
+
     engine = current_app.config["engine"]
-
     with engine.connect() as conn:
+        error = None
+        new_id = None
         if not name or not institution:
-            accounts = list_accounts(conn, g.snapshot_id)
-            return render_template(
-                "partials/account_panel.html",
-                accounts=accounts,
-                meta=None,
-                selected_account_id=None,
-                show_create=True,
-                error="Name and institution are required.",
-            )
-
-        try:
-            new_id = add_account(
-                conn,
-                name=name,
-                institution=institution,
-                account_type=account_type,
-                snapshot_id=g.snapshot_id,
-            )
-        except IntegrityError:
-            conn.rollback()
-            accounts = list_accounts(conn, g.snapshot_id)
-            return render_template(
-                "partials/account_panel.html",
-                accounts=accounts,
-                meta=None,
-                selected_account_id=None,
-                show_create=True,
-                error=(
+            error = "Name and institution are required."
+        else:
+            try:
+                new_id = add_account(
+                    conn,
+                    name=name,
+                    institution=institution,
+                    account_type=account_type,
+                    snapshot_id=g.snapshot_id,
+                )
+            except IntegrityError:
+                conn.rollback()
+                error = (
                     f'An account named "{name}" already exists for '
                     f'institution "{institution}".'
-                ),
-            )
-
+                )
         accounts = list_accounts(conn, g.snapshot_id)
-        return render_template(
-            "partials/account_panel.html",
-            accounts=accounts,
-            meta=None,
-            selected_account_id=new_id,
-            show_create=False,
-            error=None,
-        )
+
+    if error:
+        return _render_panel(accounts, rows, show_create=True, error=error)
+    for row in rows:
+        if row["account_id"] is None or len(rows) == 1:
+            row["account_id"], row["reason"] = new_id, None
+    return _render_panel(accounts, rows, selected_account_id=new_id)

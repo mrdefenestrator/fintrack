@@ -24,23 +24,46 @@
             hx-post="/s/{{ filename }}/import/accounts"
             hx-target="#account-panel"
             hx-swap="outerHTML"
-            hx-include="[name='acct_name'],[name='acct_institution'],[name='acct_type']"
+            hx-include="[name='acct_name'],[name='acct_institution'],[name='acct_type'],#file-accounts"
             class="h-8 bg-blue-500 text-white px-3 rounded-md text-sm hover:bg-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-500">
         Create Account
     </button>
 {% endmacro %}
 
+{% macro account_select(selected, label) %}
+<select name="account_id" required aria-label="{{ label }}"
+        class="border border-gray-300 dark:border-gray-600 rounded-md px-3 h-8 w-full text-sm bg-white dark:bg-gray-700 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+    <option value="">Select account...</option>
+    {% for a in accounts %}
+    <option value="{{ a.id }}" {% if selected and a.id == selected %}selected{% endif %}>
+        {{ a | account_label }}
+    </option>
+    {% endfor %}
+</select>
+{% endmacro %}
+
 <div id="account-panel">
     {% if accounts %}
-    <select name="account_id" required
-            class="border border-gray-300 dark:border-gray-600 rounded-md px-3 h-8 w-full text-sm bg-white dark:bg-gray-700 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
-        <option value="">Select account...</option>
-        {% for a in accounts %}
-        <option value="{{ a.id }}" {% if selected_account_id and a.id == selected_account_id %}selected{% endif %}>
-            {{ a | account_label }}
-        </option>
+    {% if file_rows %}
+    {# One account per file (#145), auto-picked where the file says which.
+       Rows line up with the picked files by position; the hidden fields let
+       "Create Account" re-render them without the files. #}
+    <ul id="file-accounts" class="space-y-3">
+        {% for row in file_rows %}
+        <li class="import-file-row" data-import-file="{{ loop.index0 }}">
+            <p class="text-sm text-gray-700 dark:text-gray-300 truncate mb-1" title="{{ row.filename }}">{{ row.filename }}</p>
+            <input type="hidden" name="file_name" value="{{ row.filename }}">
+            <input type="hidden" name="match_reason" value="{{ row.reason or '' }}">
+            {{ account_select(row.account_id, 'Account for ' ~ row.filename) }}
+            {% if row.reason %}
+            <p class="match-reason mt-1 text-xs text-green-700 dark:text-green-400">Auto-selected: {{ row.reason }}</p>
+            {% endif %}
+        </li>
         {% endfor %}
-    </select>
+    </ul>
+    {% else %}
+    {{ account_select(selected_account_id, 'Account') }}
+    {% endif %}
 
     <button type="button"
             class="mt-2 h-8 px-3 text-sm border border-gray-300 dark:border-gray-600 rounded-md text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 hover:text-gray-700 dark:hover:text-gray-200 focus:outline-none focus:ring-1 focus:ring-blue-500 transition-colors"

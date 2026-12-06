@@ -105,6 +105,9 @@ the script endpoints for bank userscripts).
 
 ## Pull Requests
 
+- When a piece of work is ready for review, open a PR for it (no need to wait
+  to be asked): a PR runs CI and deploys a preview environment, so it's the
+  easiest way to check the change.
 - Every PR description names each issue it resolves with a closing keyword,
   one per line (`Closes #69`, then `Closes #92`), so GitHub closes them on
   merge. The keyword must come before **each** number — `Closes #69, #92`

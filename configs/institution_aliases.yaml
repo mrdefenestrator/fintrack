@@ -1,0 +1,10 @@
+# Other names a bank goes by in statement file names and OFX <ORG> codes,
+# used to pick the account for an imported file (#145). Each key is an
+# institution as entered on a holding; matching ignores case, spaces and
+# punctuation ("U.S. Bank" = "US Bank" = "usbank"). Keep aliases at least 3
+# characters long so they don't turn up inside unrelated words.
+Rocket Mortgage: [RKT, Rocket]
+US Bank: [USB, usbank]
+Capital One: [CapitalOne, Capital One 360]
+Apple Card: [Apple]
+PenFed: [Pentagon Federal, PenFed Credit Union]

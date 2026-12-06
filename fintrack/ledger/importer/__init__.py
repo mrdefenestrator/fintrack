@@ -107,7 +107,7 @@ def run_import(
 
     file_hash = compute_file_hash(file_path)
     if check_file_hash(conn, file_hash):
-        return _error(f"File already imported: {name}")
+        return {**_error(f"File already imported: {name}"), "duplicate_file": True}
 
     suffix = file_path.suffix.lower()
     if suffix in (".ofx", ".qfx"):
@@ -156,6 +156,7 @@ def run_import(
         available_balance=result.get("available_balance"),
         available_balance_date=result.get("available_balance_date"),
         beginning_balance=result.get("beginning_balance"),
+        account_key=result.get("account_key"),
     )
 
     # Same-day repeats (flagged by deduplicate) are inserted too and reviewed

@@ -13,6 +13,7 @@ They run in document order and progressively build state:
   14    OFX detect-account pre-fills institution field
   15–16 Upload failures are surfaced in the UI (#74)
   17    Upload survives the picked file becoming unreadable (#74)
+  18    A batch from two accounts: one auto-picked account per file (#145)
 """
 
 import pytest
@@ -343,3 +344,64 @@ def test_import_upload_survives_source_file_becoming_unreadable(
     assert resp.value.status == 200
     # The server parsed all 4 transactions, so the file body arrived intact.
     page.get_by_text("vanishing.ofx: 4 new").wait_for()
+
+
+# ---------------------------------------------------------------------------
+# 18  One account per file, auto-picked (#145)
+# ---------------------------------------------------------------------------
+
+
+def test_import_batch_picks_an_account_per_file(
+    page, import_server, ofx_file, ofx_file_with_institution, tmp_path
+):
+    """Dropping files from two accounts at once gives each its own account:
+    the Chase file by its bank and last 4 digits, the other by the account
+    number an earlier import into Test Checking remembered."""
+    from tests.e2e.ledger.conftest import _form_post
+
+    html = _form_post(
+        f"{import_server}/s/ledger/import/accounts",
+        {
+            "acct_name": "Chase Checking ...7890",
+            "acct_institution": "Chase",
+            "acct_type": "checking",
+        },
+    )
+    assert "Chase Checking ...7890" in html
+    later = tmp_path / "2026-05-01T08_00_00.000Z.ofx"
+    later.write_text(
+        ofx_file.read_text()
+        .replace("<FITID>E2E", "<FITID>LATER")
+        .replace("<DTPOSTED>202604", "<DTPOSTED>202605")
+    )
+
+    page.goto(f"{import_server}/s/ledger/import")
+    with page.expect_response(lambda r: "detect-account" in r.url):
+        page.set_input_files(
+            "#file-input", [str(ofx_file_with_institution), str(later)]
+        )
+
+    rows = page.locator(".import-file-row")
+    assert rows.count() == 2
+    chase, other = rows.nth(0), rows.nth(1)
+    assert (
+        "Chase Checking ...7890" in chase.locator("select option:checked").inner_text()
+    )
+    assert "bank name, last 4 digits 7890" in chase.inner_text()
+    assert "Test Checking" in other.locator("select option:checked").inner_text()
+    assert "same account number" in other.inner_text()
+
+    # Choosing another account drops the note that no longer holds.
+    other.locator("select").select_option(index=0)
+    assert other.locator(".match-reason").count() == 0
+    assert page.locator("#import-submit").is_disabled()
+    other.locator("select").select_option(label="Test Bank Test Checking")
+
+    with page.expect_response(lambda r: "/import/upload" in r.url and r.status == 200):
+        page.click("#import-submit")
+    page.get_by_text(
+        "chase.ofx: 1 new, 0 skipped, 0 flagged → Chase Checking ...7890"
+    ).wait_for()
+    page.get_by_text(
+        f"{later.name}: 4 new, 0 skipped, 0 flagged → Test Checking"
+    ).wait_for()

@@ -1,7 +1,9 @@
+import hashlib
 from decimal import Decimal
 from pathlib import Path
 
 from ofxparse import OfxParser
+from ofxparse.ofxparse import AccountType
 
 from fintrack.core.types import AccountMeta, ImportResult, ParsedTransaction
 
@@ -12,6 +14,43 @@ _ACCOUNT_TYPE_MAP = {
     "CREDITLINE": "credit_card",
     "CREDITCARD": "credit_card",
 }
+
+
+def account_key(account) -> str | None:
+    """A stable, hashed id for the account an OFX file belongs to.
+
+    Built from the institution (FID, else ORG), the bank routing id and the
+    full account number, so the same account is recognized on every later
+    download (#145) without storing its number. None when the file carries
+    no account number.
+    """
+    acct_id = (getattr(account, "account_id", "") or "").strip()
+    if not acct_id:
+        return None
+    inst = getattr(account, "institution", None)
+    fi = ""
+    if inst is not None:
+        fi = (
+            getattr(inst, "fid", "") or getattr(inst, "organization", "") or ""
+        ).strip()
+    bank_id = (getattr(account, "routing_number", "") or "").strip()
+    raw = f"ofx|{fi}|{bank_id}|{acct_id}"
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _account_type(account) -> str:
+    """Our holding type for an OFX account.
+
+    Credit card statements (CCSTMTRS) carry no <ACCTTYPE>, so the parser's
+    statement kind decides those; bank accounts map their ACCTTYPE. Anything
+    unrecognized falls back to checking: the user confirms the account at
+    import time, and there is no catch-all type.
+    """
+    if account.type == AccountType.CreditCard:
+        return "credit_card"
+    raw_type = (account.account_type or "").upper()
+    return _ACCOUNT_TYPE_MAP.get(raw_type, "checking")
+
 
 _ACCOUNT_TYPE_DISPLAY = {
     "checking": "Checking",
@@ -56,6 +95,7 @@ def parse_ofx(file_path: str | Path) -> ImportResult:
     return ImportResult(
         transactions=transactions,
         account_name=None,
+        account_key=account_key(account) if account else None,
         ledger_balance=ledger_balance,
         ledger_balance_date=ledger_balance_date,
         available_balance=available_balance,
@@ -80,11 +120,7 @@ def extract_ofx_metadata(file_path: str | Path) -> AccountMeta | None:
         if account.institution and account.institution.organization:
             institution = account.institution.organization
 
-        raw_type = (account.account_type or "").upper()
-        # Fall back to checking for unrecognized OFX types: imports are bank
-        # accounts and the user confirms/edits the type at import time. There is
-        # no catch-all "other" type.
-        account_type = _ACCOUNT_TYPE_MAP.get(raw_type, "checking")
+        account_type = _account_type(account)
 
         account_id = account.account_id or ""
         last4 = account_id[-4:] if len(account_id) >= 4 else account_id
@@ -104,6 +140,7 @@ def extract_ofx_metadata(file_path: str | Path) -> AccountMeta | None:
             account_type=account_type,
             suggested_name=suggested_name,
             last4=last4,
+            account_key=account_key(account),
         )
     except Exception:  # noqa: BLE001 — best-effort metadata parse; any failure degrades to None
         return None

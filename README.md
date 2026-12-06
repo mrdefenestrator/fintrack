@@ -39,6 +39,7 @@ Configuration is via environment variables:
 | `FINTRACK_DB` | `fintrack.db` in the repo root | SQLite database path |
 | `FINTRACK_PORT` | `5003` | Web server port |
 | `FINTRACK_STATIC_URL` | — | Serve `/static` files from this origin instead (set only by the PR preview) |
+| `FINTRACK_API_TOKEN` | — | Turns on the token-protected script endpoints for bank userscripts (see `userscripts/README.md`) |
 | `ANTHROPIC_API_KEY` | — | Enables merchant classification (optional; imports work without it, classification is skipped with a warning) |
 
 **Privacy:** only normalized merchant names are ever sent to the Claude API —
@@ -59,7 +60,9 @@ Overview (`/s/<snapshot>`) is the landing page: read-only cards for net worth,
 liquid, and projection warnings, each linking to the view behind it. Holdings
 combines cash accounts, credit cards, loans, and assets in a dense
 spreadsheet-style editor (`?edit=1`). Import accepts drag-and-drop
-statement files, stages them, and confirms/rejects per file.
+statement files, picks each one's account (and says why), stages them, and
+confirms/rejects per file. Bank userscripts can send files and balances
+directly (`userscripts/`).
 
 ## CLI
 
@@ -72,6 +75,7 @@ uv run python fintrack.py --help
 uv run python fintrack.py status                                  # text Overview
 uv run python fintrack.py snapshots list
 uv run python fintrack.py accounts list
+uv run python fintrack.py import statements/                       # account picked per file
 uv run python fintrack.py import statements/ --account "Chase Checking"
 uv run python fintrack.py staging list                            # then: staging confirm <id>
 uv run python fintrack.py balance set "Wallet" 42.50              # manual balance point

@@ -266,6 +266,9 @@ imports = Table(
     Column("available_balance", Numeric(14, 2), nullable=True),
     Column("available_balance_date", Date, nullable=True),
     Column("beginning_balance", Numeric(14, 2), nullable=True),
+    # Hash of the OFX institution + account number (#145): a later file with
+    # the same key auto-selects the holding this import went to. NULL for CSV.
+    Column("account_key", String, nullable=True, index=True),
     CheckConstraint(
         f"holding_group IN ({_sql_list(IMPORTABLE_GROUPS)})",
         name="ck_imports_importable_group",
@@ -595,13 +598,14 @@ balance_history = Table(
     Column("available", Numeric(14, 2), nullable=True),
     # statement | manual | migration | price (a priced asset re-valued by a
     # price refresh) | baseline (the one-time starting point for loans and
-    # assets, migration e7f8a9b0c1d2)
+    # assets, migration e7f8a9b0c1d2) | sync (sent by a bank userscript to the
+    # balance endpoint, #145)
     Column("source", String, nullable=False),
     Column("import_id", Integer, ForeignKey("imports.id"), nullable=True),
     Column("note", String, nullable=True),
     Column("created_at", DateTime, default=_utcnow),
     CheckConstraint(
-        "source IN ('statement', 'manual', 'migration', 'price', 'baseline')",
+        "source IN ('statement', 'manual', 'migration', 'price', 'baseline', 'sync')",
         name="ck_balance_history_source",
     ),
     UniqueConstraint("account_id", "as_of", "source", name="uq_balance_history_point"),

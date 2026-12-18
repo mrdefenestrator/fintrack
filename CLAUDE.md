@@ -54,12 +54,13 @@ uv run alembic revision --autogenerate -m "description"
 
 Environment: `FINTRACK_DB` (SQLite path, default `fintrack.db`),
 `FINTRACK_PORT` (default 5003), `ANTHROPIC_API_KEY` (optional — classification
-degrades to a warning without it).
+degrades to a warning without it), `FINTRACK_API_TOKEN` (optional — turns on
+the script endpoints for bank userscripts).
 
 ## Project Structure
 
 - `fintrack/core/` — engine/FK pragma, unified models (single MetaData), the holdings supertype/subtype CRUD helper (`holdings.py`), config paths, formatting
-- `fintrack/ledger/` — statement importer (OFX/CSV, normalization, dedup, near-duplicate matching), duplicate scan, spending-alert checks, classifier, ledger repositories
+- `fintrack/ledger/` — statement importer (OFX/CSV, normalization, dedup, near-duplicate matching, per-file account matching), duplicate scan, spending-alert checks, classifier, ledger repositories
 - `fintrack/accounts/` — unified accounts repository, balance_history, OFX account matching
 - `fintrack/budget/` — budget entries, recurrence/proration engine
 - `fintrack/networth/` — assets/debts, key-number and funding calculations, liquidity-tier totals + equity pairs
@@ -70,8 +71,9 @@ degrades to a warning without it).
   is the Tailwind input, `web/static/dist/` the built (gitignored) assets
 - `package.json`, `tailwind.config.js`, `scripts/copy-vendor.mjs` — front-end build
 - `tests/` — unit tests by domain; `tests/e2e/` Playwright (marker `e2e`)
-- `configs/` — categories.yaml, normalization.yaml, alerts.yaml, insights.yaml, institutions/
+- `configs/` — categories.yaml, normalization.yaml, alerts.yaml, insights.yaml, institution_aliases.yaml, institutions/
 - `migrations/` — Alembic (single chain)
+- `userscripts/` — Tampermonkey bank scripts (template + README) that send statements/balances to the script endpoints
 - `fintrack.py` — CLI entrypoint
 
 ## Code Style
@@ -103,6 +105,9 @@ degrades to a warning without it).
 
 ## Pull Requests
 
+- When a piece of work is ready for review, open a PR for it (no need to wait
+  to be asked): a PR runs CI and deploys a preview environment, so it's the
+  easiest way to check the change.
 - Every PR description names each issue it resolves with a closing keyword,
   one per line (`Closes #69`, then `Closes #92`), so GitHub closes them on
   merge. The keyword must come before **each** number — `Closes #69, #92`
@@ -163,6 +168,16 @@ degrades to a warning without it).
   items to; Spending alerts (#101) keep their own card.
 - Imports stage until confirmed; new merchants are classified at import time,
   and confirming records statement balances into balance_history.
+- **Account per file** (#145, DESIGN.md "Import pipeline"): every imported
+  file gets its own account from `fintrack/ledger/importer/match.py` —
+  remembered account number (`imports.account_key`, a hash; never store the
+  number), CSV format, learned file name pattern, then file name clues (bank
+  name/alias from `configs/institution_aliases.yaml`, last 4, account name).
+  No single clear winner means no match, never a guess. The web Import page,
+  CLI `import` (without `--account`) and `/api/import` all use it. Bank
+  userscripts (`userscripts/`) call the token-protected `web/routes/api.py`
+  endpoints (`FINTRACK_API_TOKEN`); `/api/balance` records source `'sync'`.
+  Local only — nothing goes to the Claude API.
 - Holdings are a supertype/subtype split: one slim `holdings` spine
   (`group_key` = cash/credit_card/loan/asset, `type`, `name`, institution,
   as_of, per-group sort_order) plus four detail tables

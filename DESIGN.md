@@ -158,7 +158,11 @@ Single `MetaData` in `fintrack/core/models.py`.
   in sync by ON UPDATE CASCADE, so a holding with import history can't be
   retyped into the asset group), `filename`, `file_hash`, `status`
   (`staging|confirmed|rejected`), plus captured statement balances
-  (`ledger_balance(_date)`, `available_balance(_date)`, `beginning_balance`).
+  (`ledger_balance(_date)`, `available_balance(_date)`, `beginning_balance`),
+  and `account_key` — a SHA-256 of the OFX institution (FID, else ORG), bank
+  routing id and full account number (NULL for CSV), which the account
+  matcher uses to send later files from that account to the same holding
+  (#145; see "Import pipeline"). The number itself is never stored.
 - **transactions** — immutable imported rows: `date`, `amount`,
   `raw_description`, `normalized_merchant`, `fingerprint` (indexed, also
   indexed on `(account_id, date)`), and `external_id` — the institution's own
@@ -284,19 +288,74 @@ precedence by simply overwriting the cache row.
 
 ## Import pipeline
 
-1. **Parse** — OFX/QFX via `ofxparse`, CSV via per-institution configs
+Imports stay file-based (OFX/QFX/CSV): no bank-data service (#145).
+
+1. **Pick the account** — each file gets its own account
+   (`fintrack/ledger/importer/match.py`, `match_files()`), strongest signal
+   first:
+   1. **Account number** — an OFX file's `account_key` seen on an earlier
+      import in the snapshot: the newest such import's account (so a
+      correction is just the next import).
+   2. **CSV format** — the institution config that parses the file names a
+      bank; if exactly one importable holding is at that bank, it's the one.
+   3. **File name pattern** — the name with dates and ` (1)` copy suffixes
+      wildcarded (`Chase0886_Activity_20261110.QFX` →
+      `chase0886_activity_*.qfx`) matches earlier imports that all went to one
+      account. Existing `imports.filename` history seeds it; names that are
+      nothing but a timestamp (`*.qfx`) aren't learned.
+   4. **Clues** for a first import, scored per holding: the bank's name or an
+      alias (`configs/institution_aliases.yaml`, e.g. RKT → Rocket Mortgage)
+      in the file name or the OFX `<ORG>`; the last 4 digits (from the OFX or
+      the file name) in the holding's name; the holding's name in the file
+      name. An OFX statement's kind narrows the holdings first: card
+      statements (`CCSTMTRS`, which carry no `<ACCTTYPE>`) only go to credit
+      cards, bank statements only to cash accounts. A single top scorer wins.
+
+   Rejected imports don't count as history. No single clear winner leaves the
+   file on whatever account was already chosen (web) or skips it (CLI without
+   `--account`; the script endpoint answers `unmatched`). The Import page
+   shows one account select per picked file with the reason it was chosen
+   ("Auto-selected: same account number as your last import from it");
+   changing a select drops its note. Matching is local; nothing goes to the
+   Claude API.
+2. **Parse** — OFX/QFX via `ofxparse`, CSV via per-institution configs
    (`configs/institutions/`). Statement balances (ledger/available/beginning)
-   are captured onto the import row when the format provides them.
-2. **Normalize** — merchant names cleaned via rules in
+   are captured onto the import row when the format provides them, and so is
+   the OFX `account_key`.
+3. **Normalize** — merchant names cleaned via rules in
    `configs/normalization.yaml`.
-3. **Dedup** — exact matches are skipped; near-matches are flagged for
+4. **Dedup** — exact matches are skipped; near-matches are flagged for
    review (see "Duplicate detection" below). Duplicate files are rejected
    outright by `file_hash`.
-4. **Classify & stage** — uncached merchants from the batch are classified
+5. **Classify & stage** — uncached merchants from the batch are classified
    (best-effort) and the import lands in `staging` for review with categories
    already visible.
-5. **Confirm/reject** — confirming records the statement balance into balance
+6. **Confirm/reject** — confirming records the statement balance into balance
    history; rejecting deletes the import's transactions.
+
+### Script endpoints
+
+Bank userscripts (`userscripts/`, Tampermonkey) run in the user's own
+logged-in browser and send files and balances to two JSON endpoints
+(`web/routes/api.py`), both behind `Authorization: Bearer
+$FINTRACK_API_TOKEN` (unset = off, 403) since the app has no login:
+
+- `POST /s/<snapshot>/api/import` — multipart `file`(s); each file goes
+  through the matcher above (or to `account`, by name or id). Files stage for
+  review like any import; a re-sent file answers `already_imported`, and
+  overlapping ranges are safe through the usual dedup. A file with no single
+  clear match is refused (`unmatched`, 422), not guessed.
+- `POST /s/<snapshot>/api/balance` — `account`, `balance`, optional
+  `available` / `as_of` / `note`, recorded through `record_balance()` with
+  source `'sync'`. Sent as the site shows it: a card or loan's amount owed is
+  positive and is stored negative (`-balance` for cards, so a credit balance
+  stays positive; `-abs()` for loans, matching statement imports). Cash, card
+  and loan holdings only — an asset's value is quantity × price, not a
+  balance.
+
+The scripts themselves are per bank and need upkeep as bank sites change;
+`userscripts/fintrack-template.user.js` holds the shared settings and
+`sendStatement()` / `sendBalance()` helpers.
 
 ## Duplicate detection
 
@@ -415,8 +474,9 @@ holding's value on a past date can be read back (#107):
 optionally backdated by its As Of), `'price'` (a price refresh re-valued a
 priced asset), `'baseline'` (the one-time starting point every loan and asset
 got when this shipped, migration `e7f8a9b0c1d2`, and that `migrate-legacy`
-gives the loans and assets it creates), or `'migration'` (one-time legacy
-import of account balances). All writes go through one `record_balance()`
+gives the loans and assets it creates), `'sync'` (a balance a bank userscript
+read off the site and sent to `/api/balance`, #145), or `'migration'`
+(one-time legacy import of account balances). All writes go through one `record_balance()`
 helper (`fintrack/accounts/balance_history.py`):
 
 - **What `balance` holds**: the signed balance for cash, cards and loans
@@ -1413,7 +1473,7 @@ and `--snapshot` (defaults to the sole snapshot; required when several exist):
 snapshots  list|add|copy|rename|delete
 accounts   list|add|edit|delete
 balance    set <account> <amount> [--date] | history <account>
-import     <files…> --account NAME
+import     <files…> [--account NAME]   # without it, the account is picked per file
 staging    list | confirm <id> | reject <id>
 duplicates list [--all] | mark <txn> | dismiss <txn> | undo <txn> | scan [--apply]
 alerts     [list] [--all] | dismiss <txn>|--category NAME | undo <txn>|--category NAME
@@ -1470,6 +1530,12 @@ and testable) and only ever reads the legacy databases:
 
 ## Out of scope
 
-- Bank API sync (Plaid etc.) — imports remain file-based.
+- Bank-data services (SimpleFIN, Plaid) — imports remain file-based; bank
+  userscripts automate the downloads instead (#145). Worth reconsidering
+  later: SimpleFIN's coverage of Apple Card, Venmo and pensions is
+  uncertain, and data would pass through a third party.
+- OFX Direct Connect (shut down across Quicken/QuickBooks in October 2026)
+  and unattended Playwright/Selenium scraping (blocked by banks, needs stored
+  passwords, fails silently).
 - Market-driven investment returns; variable-rate debt modeling.
 - Multi-currency; multi-user auth.

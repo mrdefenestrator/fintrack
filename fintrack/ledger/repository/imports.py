@@ -45,6 +45,7 @@ def create_import(
     available_balance_date: date | None = None,
     beginning_balance: Decimal | None = None,
     imported_at: datetime | None = None,
+    account_key: str | None = None,
 ) -> int:
     """Stage a statement import. `imported_at` defaults to now; seeds pass an
     older time to show an account overdue for a statement (#102)."""
@@ -70,11 +71,34 @@ def create_import(
             available_balance=available_balance,
             available_balance_date=available_balance_date,
             beginning_balance=beginning_balance,
+            account_key=account_key,
             **({"imported_at": imported_at} if imported_at is not None else {}),
         )
     )
     conn.commit()
     return result.inserted_primary_key[0]
+
+
+def get_import_history(conn: Connection, snapshot_id: int) -> list[dict]:
+    """Past imports in a snapshot that the account matcher learns from (#145),
+    newest first: each import's account, filename and account_key.
+
+    Rejected imports are left out (rejecting says the file went to the wrong
+    place, or shouldn't have been imported); staged ones count, since the
+    account was the user's pick.
+    """
+    rows = conn.execute(
+        select(
+            imports.c.account_id,
+            imports.c.filename,
+            imports.c.account_key,
+            imports.c.imported_at,
+        )
+        .join(holdings, holdings.c.id == imports.c.account_id)
+        .where(holdings.c.snapshot_id == snapshot_id, imports.c.status != "rejected")
+        .order_by(imports.c.imported_at.desc(), imports.c.id.desc())
+    ).mappings()
+    return [dict(r) for r in rows]
 
 
 def insert_transactions(

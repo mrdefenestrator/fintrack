@@ -1,5 +1,6 @@
 """Flask Blueprints for the unified fintrack web app."""
 
+from .api import bp as api_bp
 from .budget import RECURRING_SHEET, budget_bp
 from .categories import CATEGORIES_SHEET
 from .categories import bp as categories_bp
@@ -37,6 +38,7 @@ def register_blueprints(app):
     app.register_blueprint(files_bp)
     app.register_blueprint(edit_mode_bp)
     app.register_blueprint(imports_bp)
+    app.register_blueprint(api_bp)
     app.register_blueprint(merchants_bp)
     app.register_blueprint(categories_bp)
     app.register_blueprint(transactions_bp)

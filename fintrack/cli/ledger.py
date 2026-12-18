@@ -17,7 +17,8 @@ from fintrack.insights.year_review import year_review
 from fintrack.ledger.classifier import classify_and_cache
 from fintrack.ledger.duplicate_scan import scan_for_duplicates
 from fintrack.ledger.importer import run_import
-from fintrack.ledger.repository.accounts import get_account_by_name
+from fintrack.ledger.importer.match import match_files
+from fintrack.ledger.repository.accounts import get_account_by_name, list_accounts
 from fintrack.ledger.repository.aggregations import (
     get_monthly_category_totals,
     get_monthly_totals_range,
@@ -62,7 +63,11 @@ def _resolve_account(cli, conn, name: str) -> dict:
 
 @click.command("import")
 @click.argument("files", nargs=-1, required=True, type=click.Path(exists=True))
-@click.option("--account", required=True, help="Account name to import into")
+@click.option(
+    "--account",
+    help="Account name to import every file into. Without it, each file's "
+    "account is picked from what it says (account number, bank, file name).",
+)
 @pass_cli
 def import_cmd(cli, files, account):
     """Import statement files (OFX/QFX/CSV) into the staging area."""
@@ -70,9 +75,13 @@ def import_cmd(cli, files, account):
     for f in files:
         p = Path(f)
         if p.is_dir():
-            file_paths.extend(p.glob("*.ofx"))
-            file_paths.extend(p.glob("*.qfx"))
-            file_paths.extend(p.glob("*.csv"))
+            file_paths.extend(
+                sorted(
+                    c
+                    for c in p.iterdir()
+                    if c.is_file() and c.suffix.lower() in (".ofx", ".qfx", ".csv")
+                )
+            )
         else:
             file_paths.append(p)
     if not file_paths:
@@ -80,11 +89,29 @@ def import_cmd(cli, files, account):
         return
 
     with cli.connect() as conn:
-        account_id = _resolve_account(cli, conn, account)["id"]
+        if account:
+            account_id = _resolve_account(cli, conn, account)["id"]
+            targets = [(fp, account_id, None) for fp in file_paths]
+        else:
+            snapshot_id = cli.snapshot_id(conn)
+            matches = match_files(
+                conn, snapshot_id, [(fp, fp.name) for fp in file_paths]
+            )
+            targets = [
+                (fp, m.account_id, m.reason) for fp, (_, m) in zip(file_paths, matches)
+            ]
+            names = {a["id"]: a["name"] for a in list_accounts(conn, snapshot_id)}
 
         all_new_merchants = set()
-        for fp in file_paths:
+        unmatched = 0
+        for fp, account_id, reason in targets:
             click.echo(f"Importing {fp.name}...")
+            if account_id is None:
+                unmatched += 1
+                click.echo("  Skipped: no clear account for this file")
+                continue
+            if not account:
+                click.echo(f"  -> {names[account_id]} ({reason})")
             result = run_import(conn, fp, account_id)
             if result.get("error"):
                 click.echo(f"  Error: {result['error']}")
@@ -103,6 +130,11 @@ def import_cmd(cli, files, account):
             elif classified:
                 click.echo(f"Classified {classified} new merchants.")
 
+        if unmatched:
+            click.echo(
+                f"{unmatched} file{'s' if unmatched != 1 else ''} skipped: "
+                f"import {'them' if unmatched != 1 else 'it'} again with --account NAME."
+            )
         click.echo("Done. Review with `fintrack staging list` or in the web UI.")
 
 

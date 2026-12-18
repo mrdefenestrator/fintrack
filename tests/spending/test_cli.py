@@ -386,3 +386,40 @@ def test_report_trends_year_prints_the_year_in_review(tmp_path):
     assert row_2025.split()[1:] == ["$4,000.00", "$630.00", "$3,370.00", "84%"]
     assert "Net worth: $1,500 → $4,000 (▲ $2,500)" in lines
     assert any(line.startswith("1. Safeway") for line in lines)
+
+
+def test_import_without_account_picks_it_per_file(tmp_path, sample_ofx):
+    """Without --account each file goes to the account it matches (#145):
+    here by the account number the first import remembered. A file nothing
+    matches is skipped, not guessed."""
+    db = tmp_path / "test.db"
+    runner = CliRunner()
+    _add_snapshot(runner, db)
+    _add_account(runner, db)
+    _add_account(runner, db, name="Other Account")
+
+    with patch("fintrack.cli.ledger.classify_and_cache", return_value=(0, None)):
+        result = runner.invoke(
+            cli,
+            ["--db", str(db), "import", str(sample_ofx), "--account", "Test Account"],
+        )
+        assert result.exit_code == 0, result.output
+
+        later = tmp_path / "later" / "2026-11-10T19_47_02.607Z.QFX"
+        later.parent.mkdir()
+        later.write_text(
+            sample_ofx.read_text()
+            .replace("<FITID>2024", "<FITID>LATER")
+            .replace("<DTPOSTED>202401", "<DTPOSTED>202402")
+        )
+        stranger = later.parent / "2026-11-11T19_47_02.607Z.QFX"
+        stranger.write_text(
+            later.read_text()
+            .replace("1234567890", "5555555555")
+            .replace("<FITID>LATER", "<FITID>OTHER")
+        )
+        result = runner.invoke(cli, ["--db", str(db), "import", str(later.parent)])
+    assert result.exit_code == 0, result.output
+    assert "-> Test Account (same account number" in result.output
+    assert "Skipped: no clear account for this file" in result.output
+    assert "1 file skipped: import it again with --account NAME." in result.output

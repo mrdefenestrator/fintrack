@@ -211,3 +211,130 @@ def test_detect_account_no_match_no_prior_selection_stays_unselected(
     )
     html = response.data.decode()
     assert "selected" not in html.split("Select account")[1].split("</select>")[0]
+
+
+# ---------------------------------------------------------------------------
+# One account per file, remembered account numbers (#145)
+# ---------------------------------------------------------------------------
+
+
+_CARD_QFX = b"""<?xml version="1.0" encoding="UTF-8"?>
+<?OFX OFXHEADER="200" VERSION="220"?>
+<OFX>
+  <SIGNONMSGSRSV1><SONRS>
+    <STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY></STATUS>
+    <DTSERVER>20261110120000</DTSERVER><LANGUAGE>ENG</LANGUAGE>
+    <FI><ORG>B1</ORG><FID>10898</FID></FI>
+  </SONRS></SIGNONMSGSRSV1>
+  <CREDITCARDMSGSRSV1><CCSTMTTRNRS><CCSTMTRS>
+    <CCACCTFROM><ACCTID>4111111111110886</ACCTID></CCACCTFROM>
+    <BANKTRANLIST>
+      <STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261101</DTPOSTED>
+        <TRNAMT>-12.34</TRNAMT><FITID>FITID</FITID><NAME>COFFEE</NAME></STMTTRN>
+    </BANKTRANLIST>
+  </CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1>
+</OFX>"""
+
+
+def _rows(html: str) -> list[str]:
+    return html.split('class="import-file-row"')[1:]
+
+
+def test_detect_account_picks_per_file_with_reasons(
+    client, conn, snapshot_id, ofx_with_meta_bytes
+):
+    checking = add_account(
+        conn,
+        name="Chase Checking ...7890",
+        institution="Chase",
+        account_type="checking",
+        snapshot_id=snapshot_id,
+    )
+    card = add_account(
+        conn,
+        name="Sapphire [0886]",
+        institution="Chase",
+        account_type="credit_card",
+        snapshot_id=snapshot_id,
+    )
+    response = client.post(
+        "/s/ledger/import/detect-account",
+        data={
+            "files": [
+                (io.BytesIO(ofx_with_meta_bytes), "checking.ofx"),
+                (io.BytesIO(_CARD_QFX), "Chase0886_Activity_20261110.QFX"),
+            ]
+        },
+        content_type="multipart/form-data",
+    )
+    first, second = _rows(response.data.decode())
+    assert "checking.ofx" in first and _is_selected(first, checking)
+    assert "Chase0886_Activity_20261110.QFX" in second
+    assert _is_selected(second, card)
+    assert "Auto-selected: bank name, last 4 digits 0886" in second
+
+
+def test_detect_account_remembers_the_account_number(client, conn, snapshot_id):
+    """After one import, a timestamp-named file from the same account (no
+    other clue at all) goes straight to it."""
+    from unittest.mock import patch
+
+    card = add_account(
+        conn,
+        name="Card",
+        institution="PenFed",
+        account_type="credit_card",
+        snapshot_id=snapshot_id,
+    )
+    add_account(
+        conn,
+        name="Other Card",
+        institution="PenFed",
+        account_type="credit_card",
+        snapshot_id=snapshot_id,
+    )
+    with patch("web.routes.imports.classify_and_cache", return_value=(0, None)):
+        client.post(
+            "/s/ledger/import/upload",
+            data={
+                "account_id": str(card),
+                "files": (io.BytesIO(_CARD_QFX), "2026-11-10T19_47_02.607Z.QFX"),
+            },
+            content_type="multipart/form-data",
+        )
+    later = _CARD_QFX.replace(b">FITID<", b">LATER<")
+    response = client.post(
+        "/s/ledger/import/detect-account",
+        data={"files": (io.BytesIO(later), "2026-12-10T08_00_00.000Z.QFX")},
+        content_type="multipart/form-data",
+    )
+    [row] = _rows(response.data.decode())
+    assert _is_selected(row, card)
+    assert "same account number" in row
+
+
+def test_create_account_keeps_the_file_rows(client, conn, snapshot_id):
+    """Creating an account from the panel keeps each file's pick and gives the
+    new account to the files that had none."""
+    kept = add_account(
+        conn,
+        name="Kept",
+        institution="Bank",
+        account_type="checking",
+        snapshot_id=snapshot_id,
+    )
+    response = client.post(
+        "/s/ledger/import/accounts",
+        data={
+            "acct_name": "New Card",
+            "acct_institution": "Bank",
+            "acct_type": "credit_card",
+            "file_name": ["a.qfx", "b.qfx"],
+            "account_id": [str(kept), ""],
+            "match_reason": ["same account number", ""],
+        },
+    )
+    first, second = _rows(response.data.decode())
+    assert _is_selected(first, kept) and "same account number" in first
+    new_id = int(second.split('" selected')[0].rsplit('value="', 1)[1])
+    assert new_id != kept

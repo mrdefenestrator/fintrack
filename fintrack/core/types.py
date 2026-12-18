@@ -291,10 +291,14 @@ class ImportResult(_ImportResultRequired, total=False):
     available_balance: Decimal | None
     available_balance_date: date | None
     beginning_balance: Decimal | None
+    # Hashed institution + account number (OFX only) that remembers which
+    # holding a file's account maps to (#145).
+    account_key: str | None
 
 
 class AccountMeta(TypedDict):
     institution: str  # e.g. "Chase" (empty string if unavailable)
-    account_type: str  # "checking" | "savings" | "credit_card" | "other"
+    account_type: str  # "checking" | "savings" | "credit_card" (see ofx._account_type)
     suggested_name: str  # e.g. "Chase Checking ...7890"
     last4: str  # last 4 digits of the OFX account number ("" if unavailable)
+    account_key: str | None  # hashed institution + account number (#145)

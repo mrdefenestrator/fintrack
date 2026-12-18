@@ -56,10 +56,12 @@ function updateImportButton() {
     const btn = document.getElementById('import-submit');
     if (!btn) return;
     const fileInput = document.getElementById('file-input');
-    const accountSelect = document.querySelector('select[name="account_id"]');
+    // One select per picked file once detection ran (#145), else just one.
+    const accountSelects = document.querySelectorAll('select[name="account_id"]');
     const hasFile = !!fileInput && importFiles.input === fileInput &&
         !importFiles.reading && !!importFiles.files && importFiles.files.length > 0;
-    const hasAccount = accountSelect && accountSelect.value !== '';
+    const hasAccount = accountSelects.length > 0 &&
+        Array.from(accountSelects).every(s => s.value !== '');
     btn.disabled = !(hasFile && hasAccount);
 }
 
@@ -88,7 +90,7 @@ function bufferImportFiles(fileInput, fileList) {
             if (importFiles.input !== fileInput) return;  // superseded
             importFiles = { input: fileInput, files: copies, reading: false };
             updateImportButton();
-            detectAccount(copies[0]);
+            detectAccounts(copies);
         })
         .catch(err => {
             if (importFiles.input !== fileInput) return;
@@ -100,15 +102,14 @@ function bufferImportFiles(fileInput, fileList) {
         });
 }
 
-function detectAccount(file) {
+// Ask the server to pick an account for each file (#145). The current
+// picks go along so a file with no clear match keeps what the user chose.
+function detectAccounts(files) {
     const formData = new FormData();
-    formData.append('files', file);
-    // Include whatever account the user has already picked so the server
-    // can preserve it when auto-detection doesn't find a confident match.
-    const accountSelect = document.querySelector('select[name="account_id"]');
-    if (accountSelect && accountSelect.value !== '') {
-        formData.append('account_id', accountSelect.value);
-    }
+    files.forEach(f => formData.append('files', f));
+    document.querySelectorAll('select[name="account_id"]').forEach(s => {
+        formData.append('account_id', s.value);
+    });
     fetch(snapshotPrefix() + '/import/detect-account', { method: 'POST', body: formData })
         .then(r => {
             if (!r.ok) throw new Error(`detect-account failed: ${r.status}`);
@@ -179,9 +180,18 @@ document.addEventListener('DOMContentLoaded', initDropzone);
 document.addEventListener('htmx:afterSettle', initDropzone);
 document.addEventListener('htmx:afterSettle', updateImportButton);
 
-// Account select may be replaced by HTMX — use delegation
+// Account selects may be replaced by HTMX — use delegation. Picking another
+// account for a file drops its "Auto-selected: …" note, which no longer holds.
 document.addEventListener('change', function (e) {
-    if (e.target.name === 'account_id') updateImportButton();
+    if (e.target.name !== 'account_id') return;
+    const row = e.target.closest('.import-file-row');
+    if (row) {
+        const note = row.querySelector('.match-reason');
+        if (note) note.remove();
+        const reason = row.querySelector('input[name="match_reason"]');
+        if (reason) reason.value = '';
+    }
+    updateImportButton();
 });
 
 function isImportUpload(evt) {

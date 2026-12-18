@@ -142,6 +142,9 @@ def create_app(db_path: str | None = None) -> Flask:
     wires up filters, blueprints, and error handlers."""
     app = FintrackFlask(__name__)
     app.static_host = os.environ.get("FINTRACK_STATIC_URL", "").rstrip("/") or None
+    # Shared secret for the script endpoints (web/routes/api.py, #145); unset
+    # turns them off.
+    app.config["API_TOKEN"] = os.environ.get("FINTRACK_API_TOKEN") or None
     _warn_if_assets_missing(app)
 
     if db_path is None:

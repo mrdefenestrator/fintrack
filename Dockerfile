@@ -5,7 +5,7 @@ FROM ghcr.io/astral-sh/uv:0.13.8 AS uv
 # identical on every architecture, so build it once on the native build
 # platform instead of under QEMU emulation for each target arch. The npm ci
 # layer is only rebuilt when package*.json change.
-FROM --platform=$BUILDPLATFORM node:22.23.5-slim AS assets
+FROM --platform=$BUILDPLATFORM node:22.24.0-slim AS assets
 
 WORKDIR /app
 

@@ -134,6 +134,31 @@ Index(
 )
 
 
+# Institution portal links (issue #155): one sign-in URL per institution, so
+# every holding at that bank links to it. Keyed by the institution as typed on
+# holdings, normalized like file-name matching (case, spaces and punctuation
+# ignored: "U.S. Bank" = "US Bank"); `institution` keeps the name as last
+# entered for display. Snapshot-scoped like the holdings that name it.
+institution_portals = Table(
+    "institution_portals",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column(
+        "snapshot_id",
+        Integer,
+        ForeignKey("snapshots.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("institution_key", String, nullable=False),
+    Column("institution", String, nullable=False),
+    Column("url", String, nullable=False),
+    Column("created_at", DateTime, default=_utcnow),
+    UniqueConstraint(
+        "snapshot_id", "institution_key", name="uq_institution_portal_key"
+    ),
+)
+
+
 def _subtype_columns(group: str) -> list:
     """The shared preamble of every detail table (see module docstring)."""
     return [

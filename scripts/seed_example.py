@@ -28,6 +28,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from fintrack.accounts.balance_history import latest_point, record_balance
+from fintrack.accounts.portals import set_portal
 from fintrack.accounts.repository import add_account, get_accounts
 from fintrack.budget.reconcile import link_transaction
 from fintrack.budget.repository import (
@@ -78,6 +79,17 @@ SNAPSHOT_NAMES = [DENSE_SNAPSHOT, SPARSE_SNAPSHOT, EMPTY_SNAPSHOT]
 # ---------------------------------------------------------------------------
 # Dense household — deliberately overflows every sheet
 # ---------------------------------------------------------------------------
+# Sign-in pages for the dense household's institutions (#155). Fictional
+# banks get reserved .example addresses; the rest are left blank on purpose.
+_DENSE_PORTALS = [
+    ("Anytown Bank", "https://online.anytownbank.example/login"),
+    ("Fidelity", "https://www.fidelity.com"),
+    ("Vanguard", "https://investor.vanguard.com"),
+    ("Marcus", "https://www.marcus.com"),
+    ("Home Loan Bank", "https://my.homeloanbank.example"),
+]
+
+
 def seed_dense(conn) -> bool:
     """Create the dense demo snapshot. Returns True if it seeded, False if it
     already existed (and was left untouched)."""
@@ -588,6 +600,10 @@ def seed_dense(conn) -> bool:
 
     # --- The same months a year earlier, for Trends' year in review (#102) ---
     _seed_dense_last_year(conn, sid, checking, today)
+
+    # --- Portal links for some institutions, not all (issue #155) ----------
+    for institution, url in _DENSE_PORTALS:
+        set_portal(conn, sid, institution, url)
 
     print(f"Seeded example snapshot {DENSE_SNAPSHOT!r} (id={sid}).")
     return True

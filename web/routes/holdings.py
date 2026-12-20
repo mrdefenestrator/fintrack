@@ -10,8 +10,8 @@ slices of the `asset_entries` table. So the split is purely a display grouping �
 there is no data migration, and the debt↔asset equity/LTV pairing is untouched.
 
 The leading columns — Institution · Type · Name · Amount — and the trailing
-Due · Linked · As Of slots sit in the same slot positions in every group so they
-align down the whole table; each group fills the middle slots with its own
+Due · Linked · As Of · Portal slots sit in the same slot positions in every
+group so they align down the whole table; each group fills the middle slots with its own
 columns (blank slots pad the shorter groups). Each group carries its own header
 row and shows its subtotal in its heading band; a master footer closes the table
 with the two totals that matter — Liquid and Net worth (`calculations.tiered_totals`).
@@ -33,6 +33,13 @@ from decimal import Decimal
 from flask import Blueprint, abort, current_app, render_template, request
 
 from fintrack.accounts.balance_history import balances_on
+from fintrack.accounts.portals import (
+    get_portal_urls,
+    normalize_url,
+    portal_label,
+    portal_url,
+    set_portal,
+)
 from fintrack.accounts.repository import (
     add_account,
     delete_account,
@@ -96,10 +103,10 @@ _TYPE_LABELS: dict[str, str] = HOLDING_TYPE_LABELS
 # Column layouts (issue #142). Every band shares one spine of real columns,
 # each tuple (key, header, right_align, span):
 #
-#   Institution · Type · Name · Amount · Details · Due · Linked · As Of
+#   Institution · Type · Name · Amount · Details · Due · Linked · As Of · Portal
 #
-# so Due, Linked, and As Of line up across bands (a band they don't apply to
-# shows "-"). Details is a compound column: each band's own fields on one
+# so Due, Linked, As Of, and Portal line up across bands (a band they don't
+# apply to shows "-"). Details is a compound column: each band's own fields on one
 # line of a CSS grid (grouped_sheet.compound_column), labeled by the band's
 # header on the same template. Its track widths are sized from the values
 # shown on each render (grouped_sheet.fit_track_widths), so nothing clips.
@@ -113,6 +120,7 @@ _SPINE: list[tuple[str, str, bool, int]] = [
     ("due", "Due", False, 1),
     ("linked", "Linked", False, 1),
     ("as_of", "As Of", False, 1),
+    ("portal", "Portal", False, 1),
 ]
 _AMOUNT_POS = 3
 
@@ -165,6 +173,7 @@ _COL_TOOLTIPS: dict[str, str] = {
     "reserve": "Target cash reserve",
     "funding": "Monthly amount needed to reach reserve",
     "as_of": "Date of last balance update",
+    "portal": "The institution's sign-in page, shared by every holding there",
     "limit": "Credit limit",
     "available": "Available credit (limit minus owed)",
     "usage": "Share of the credit limit in use (owed ÷ limit)",
@@ -261,6 +270,8 @@ _CREDIT_COL_FIELD = [
     ("linked", "paymentAccountRef"),
 ]
 _ALWAYS_EDITABLE = ("institution", "type", "name")
+# Portal's edit field: not a holding field — it sets the institution's link.
+PORTAL_FIELD = "portal_url"
 
 
 def _account_col_fields(a: dict) -> dict:
@@ -274,11 +285,18 @@ def _account_col_fields(a: dict) -> dict:
     # as derived/read-only.
     col_field = _CREDIT_COL_FIELD if is_credit else _CASH_COL_FIELD
     always = _ALWAYS_EDITABLE + ("balance",) if is_credit else _ALWAYS_EDITABLE
-    return {
+    m = {
         col_key: field
         for col_key, field in col_field
         if field in always or account_field_editable(a, field)
     }
+    return m | _portal_col_field(a)
+
+
+def _portal_col_field(entity: dict) -> dict:
+    """Portal edits the link of the holding's institution (#155), so it is
+    editable only once the holding names one."""
+    return {"portal": PORTAL_FIELD} if entity.get("institution") else {}
 
 
 def _asset_col_fields(e: dict) -> dict:
@@ -314,7 +332,7 @@ def _asset_col_fields(e: dict) -> dict:
         m["contribution"] = "monthlyContribution"
         if single_unit and (e.get("unit") or "USD") == "USD":
             m["amount"] = "value"
-    return m
+    return m | _portal_col_field(e)
 
 
 # As-of staleness colors; the per-group thresholds are in configs/insights.yaml.
@@ -522,6 +540,7 @@ def _make_row(
         "source": source,
         "ref": ref,
         "institution": institution,
+        "portal_url": values.get("portal_url"),
         "type_value": type_value,
         "balance_side": "liability" if liability else "asset",
         "amount": amount,
@@ -537,7 +556,19 @@ def _make_row(
     }
 
 
-def _account_row(a: dict, funding_by_id: dict, account_display: dict, today: date):
+def _portal_values(entity: dict, portal_urls: dict[str, str]) -> dict:
+    """The Portal cell's text (the link's host) and the link itself."""
+    url = portal_url(portal_urls, entity.get("institution"))
+    return {"portal": portal_label(url) if url else _BLANK, "portal_url": url}
+
+
+def _account_row(
+    a: dict,
+    funding_by_id: dict,
+    account_display: dict,
+    today: date,
+    portal_urls: dict[str, str],
+):
     amount = calculations.account_contribution(a)
     due_day = a.get("statement_due_day_of_month")
     pay_ref = a.get("paymentAccountRef")
@@ -565,6 +596,7 @@ def _account_row(a: dict, funding_by_id: dict, account_display: dict, today: dat
         "as_of": a.get("asOfDate") or _BLANK,
         "as_of_iso": a.get("asOfDate"),
         "as_of_class": _staleness_class(a.get("asOfDate"), group_key, today),
+        **_portal_values(a, portal_urls),
     }
     edit_raw = {
         "institution": a.get("institution") or "",
@@ -577,6 +609,7 @@ def _account_row(a: dict, funding_by_id: dict, account_display: dict, today: dat
         "statement_due_day_of_month": _raw(a.get("statement_due_day_of_month")),
         "paymentAccountRef": _raw(a.get("paymentAccountRef")),
         "minimum_balance": _raw(a.get("minimum_balance")),
+        PORTAL_FIELD: values["portal_url"] or "",
     }
     return group_key, _make_row(
         values,
@@ -597,6 +630,7 @@ def _asset_row(
     pair: dict | None,
     linked: str,
     today: date,
+    portal_urls: dict[str, str],
     rates: dict | None = None,
     rate_meta: dict | None = None,
     now: datetime | None = None,
@@ -654,6 +688,7 @@ def _asset_row(
         "as_of": e.get("asOfDate") or _BLANK,
         "as_of_iso": e.get("asOfDate"),
         "as_of_class": _staleness_class(e.get("asOfDate"), group_key, today),
+        **_portal_values(e, portal_urls),
     }
     if pair is not None:
         values["equity"] = fmt_money(pair["equity"])
@@ -675,6 +710,7 @@ def _asset_row(
         "source": e.get("source") or "",
         "annualReturnRate": _raw(e.get("annualReturnRate")),
         "monthlyContribution": _raw(e.get("monthlyContribution")),
+        PORTAL_FIELD: values["portal_url"] or "",
     }
     row = _make_row(
         values,
@@ -709,6 +745,8 @@ def _all_rows(ctx: dict, today: date) -> dict[str, list[dict]]:
     rate_meta = ctx.get("rate_meta")
     now = datetime.now(UTC)
     account_display = ctx["account_display_by_id"]
+    with current_app.config["engine"].connect() as conn:
+        portal_urls = get_portal_urls(conn, ctx["snapshot_id"])
 
     # Funding needed for cash (liquid) accounts only, matching the Accounts page.
     funding_by_id = {
@@ -746,7 +784,7 @@ def _all_rows(ctx: dict, today: date) -> dict[str, list[dict]]:
 
     rows: dict[str, list[dict]] = {key: [] for key, *_ in _GROUPS}
     for a in accounts:
-        key, row = _account_row(a, funding_by_id, account_display, today)
+        key, row = _account_row(a, funding_by_id, account_display, today, portal_urls)
         rows[key].append(row)
     for e in assets:
         key, row = _asset_row(
@@ -754,6 +792,7 @@ def _all_rows(ctx: dict, today: date) -> dict[str, list[dict]]:
             equity_by_debt.get(id(e)),
             _linked(e),
             today,
+            portal_urls,
             rates=rates,
             rate_meta=rate_meta,
             now=now,
@@ -1059,6 +1098,11 @@ def _coerce(source: str, field: str, value_raw: str) -> tuple:
         return value_raw, None
     if field == "unit":
         return (value_raw.upper() or "USD"), None
+    if field == PORTAL_FIELD:
+        try:
+            return normalize_url(value_raw), None
+        except ValueError as e:
+            return None, str(e)
     if field in ("institution", "source", "originationDate"):
         return (value_raw or None), None
     cmap = ACCOUNTS_COERCION if source == "account" else ASSETS_COERCION
@@ -1085,7 +1129,8 @@ def update(filename: str, source: str, ref: int):
         abort(404)
     field = request.form.get("field", "").strip()
     value_raw = request.form.get("value", "").strip()
-    if not _field_editable(source, _load_entity(snapshot_id, source, ref), field):
+    entity = _load_entity(snapshot_id, source, ref)
+    if not _field_editable(source, entity, field):
         return _render_tbody(snapshot_id, filename), 422
 
     value, error = _coerce(source, field, value_raw)
@@ -1095,7 +1140,9 @@ def update(filename: str, source: str, ref: int):
     engine = current_app.config["engine"]
     try:
         with engine.connect() as conn:
-            if source == "account":
+            if field == PORTAL_FIELD:
+                set_portal(conn, snapshot_id, entity["institution"], value)
+            elif source == "account":
                 update_account(
                     conn, snapshot_id, ref, {field: value}, today=_client_today()
                 )

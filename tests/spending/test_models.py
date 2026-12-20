@@ -7,6 +7,7 @@ def test_all_tables_created(engine):
     expected = {
         "snapshots",
         "holdings",
+        "institution_portals",
         "cash_details",
         "credit_card_details",
         "loan_details",

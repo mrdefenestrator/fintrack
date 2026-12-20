@@ -162,14 +162,15 @@ def _header_labels(body: str, group: str) -> list[str]:
 
 @pytest.mark.parametrize("edit", [False, True])
 def test_every_band_shares_the_column_spine(client, edit):
-    """Issue #142: Due, Linked, and As Of sit in the same column in every
-    band, after one Details column holding the band's own fields."""
+    """Issue #142: Due, Linked, As Of (and Portal, #155) sit in the same
+    column in every band, after one Details column holding the band's own
+    fields."""
     body = client.get(f"/s/finances/holdings{'?edit=1' if edit else ''}").get_data(
         as_text=True
     )
     spine = ["Institution", "Type", "Name", "Amount", "Details", "Due", "Linked"]
     for group in ("cash", "credit", "loan", "asset"):
-        assert _header_labels(body, group) == spine + ["As Of"], group
+        assert _header_labels(body, group) == spine + ["As Of", "Portal"], group
 
 
 def _details_labels(body: str, group: str) -> list[str]:
@@ -1213,3 +1214,105 @@ def test_loans_show_monthly_interest_and_payoff(client, db_engine):
     assert payoff and f">{payoff:%b %Y}</span>" in row
     # Payoff sorts by its date, not its "Mon YYYY" text.
     assert f'data-sort-value="{payoff.isoformat()}"' in row
+
+
+# --- Portal links (#155) ------------------------------------------------------
+
+
+def _set_portal(db_engine, institution, url):
+    from fintrack.accounts.portals import set_portal
+
+    with db_engine.connect() as conn:
+        set_portal(conn, 1, institution, url)
+
+
+def test_portal_links_every_holding_at_the_institution(client, db_engine):
+    """One link per institution: both Chase rows open it in a new tab, matched
+    regardless of case and punctuation."""
+    _set_portal(db_engine, "CHASE.", "https://www.chase.com/login")
+    body = client.get("/s/finances/holdings").get_data(as_text=True)
+    for name in ("Checking", "Visa"):
+        row = _row_html(
+            body, f"holding-row-account-{_account_by_name(db_engine, name)['id']}"
+        )
+        assert 'href="https://www.chase.com/login"' in row
+        assert 'target="_blank"' in row
+        assert ">chase.com<" in row
+
+
+def test_portal_is_blank_without_a_link(client, db_engine):
+    body = client.get("/s/finances/holdings").get_data(as_text=True)
+    assert "data-portal-link" not in body
+
+
+def test_portal_edit_sets_the_institutions_link(client, db_engine):
+    checking = _account_by_name(db_engine, "Checking")["id"]
+    visa = _account_by_name(db_engine, "Visa")["id"]
+    body = client.get("/s/finances/holdings?edit=1").get_data(as_text=True)
+    assert f"/holdings/cell/account/{checking}?field=portal_url" in body
+    resp = client.post(
+        f"/s/finances/holdings/update/account/{checking}",
+        data={"field": "portal_url", "value": "chase.com"},
+    )
+    assert resp.status_code == 200
+    from fintrack.accounts.portals import get_portal_urls
+
+    with db_engine.connect() as conn:
+        assert get_portal_urls(conn, 1) == {"chase": "https://chase.com"}
+    # The card at the same bank picks it up too.
+    row = _row_html(resp.get_data(as_text=True), f"holding-row-account-{visa}")
+    assert "chase.com" in row
+    # Blank clears it.
+    client.post(
+        f"/s/finances/holdings/update/account/{visa}",
+        data={"field": "portal_url", "value": ""},
+    )
+    with db_engine.connect() as conn:
+        assert get_portal_urls(conn, 1) == {}
+
+
+def test_portal_rejects_a_non_web_address(client, db_engine):
+    checking = _account_by_name(db_engine, "Checking")["id"]
+    resp = client.post(
+        f"/s/finances/holdings/update/account/{checking}",
+        data={"field": "portal_url", "value": "javascript:alert(1)"},
+    )
+    assert resp.status_code == 422
+    assert "Enter a web address" in resp.get_data(as_text=True)
+
+
+def test_portal_needs_an_institution(client, db_engine):
+    """A holding with no institution has nothing to link: its Portal cell is
+    read-only and the update is refused."""
+    with db_engine.connect() as conn:
+        house = add_asset_entry(conn, 1, {"kind": "asset", "name": "House"})
+    body = client.get("/s/finances/holdings?edit=1").get_data(as_text=True)
+    assert f"/holdings/cell/asset/{house}?field=portal_url" not in body
+    resp = client.post(
+        f"/s/finances/holdings/update/asset/{house}",
+        data={"field": "portal_url", "value": "https://example.com"},
+    )
+    assert resp.status_code == 422
+
+
+def test_portal_on_loans_and_assets(client, db_engine):
+    with db_engine.connect() as conn:
+        add_asset_entry(
+            conn,
+            1,
+            {
+                "kind": "debt",
+                "type": "loan",
+                "name": "Mortgage",
+                "institution": "Rocket Mortgage",
+            },
+        )
+    loan = _asset_by_name(db_engine, "Mortgage")["id"]
+    resp = client.post(
+        f"/s/finances/holdings/update/asset/{loan}",
+        data={"field": "portal_url", "value": "https://www.rocketmortgage.com"},
+    )
+    assert resp.status_code == 200
+    body = client.get("/s/finances/holdings").get_data(as_text=True)
+    row = _row_html(body, f"holding-row-asset-{loan}")
+    assert 'href="https://www.rocketmortgage.com"' in row

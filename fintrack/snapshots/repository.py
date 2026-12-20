@@ -7,6 +7,7 @@ from fintrack.core.models import (
     budget_entries,
     budget_entry_versions,
     holdings,
+    institution_portals,
     snapshots,
 )
 
@@ -130,6 +131,19 @@ def copy_snapshot(conn: Connection, from_id: int, to_name: str) -> int:
         ):
             v = {k: val for k, val in version.items() if k not in ("id", "entry_id")}
             conn.execute(insert(budget_entry_versions).values(entry_id=new_entry, **v))
+
+    # ...and the institution portal links (#155).
+    for row in (
+        conn.execute(
+            select(institution_portals).where(
+                institution_portals.c.snapshot_id == from_id
+            )
+        )
+        .mappings()
+        .all()
+    ):
+        data = {k: v for k, v in row.items() if k not in ("id", "snapshot_id")}
+        conn.execute(insert(institution_portals).values(snapshot_id=new_id, **data))
 
     conn.commit()
     return new_id

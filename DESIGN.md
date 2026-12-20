@@ -109,6 +109,8 @@ Single `MetaData` in `fintrack/core/models.py`.
 - `merchant_cache` and `categories` are deliberately **global**: classification
   knowledge and the category taxonomy are shared across snapshots. A merchant
   classified in one household is classified in all of them.
+- `institution_portals` is snapshot-scoped like the holdings that name the
+  institutions, and is copied with a snapshot.
 - `transaction_corrections` and `transaction_duplicates` have no
   `snapshot_id`, but each row belongs to exactly one transaction and
   therefore inherits that transaction's account and snapshot scope.
@@ -216,6 +218,16 @@ Single `MetaData` in `fintrack/core/models.py`.
   `day_of_year`, `continuous`), each a full set of those fields in effect from
   `effective_from` (the 1st of a month) until the entry's next version; unique
   per `(entry_id, effective_from)`, cascades with the entry.
+- **institution_portals** — an institution's sign-in link (#155): `url`
+  (http/https only, so it is always safe in an `href`), unique per
+  `(snapshot_id, institution_key)`. The key is the institution name with
+  case, spaces, and punctuation dropped (`"U.S. Bank"` = `"US Bank"`; letters
+  in any script count), matching `holdings.institution` by the same rule as
+  statement matching (`fintrack/core/names.py` `name_key`); `institution`
+  keeps the name as last entered. Keyed by name rather than referenced by the
+  holdings, so renaming a holding's institution picks up (or drops) the link,
+  and a link outlives the last holding at that bank. Cascades with the
+  snapshot. Repository: `fintrack/accounts/portals.py`.
 - **balance_history** — the dated value of every holding (cash and card
   balances, signed loan balances, asset values) and the time series behind a
   holding's cached balance; see below. Its `account_id` is a holding id in
@@ -890,10 +902,10 @@ independently drag-reorderable; debt↔asset equity/LTV pairing
 (`calculations.equity_pairs`) is unchanged.
 
 - **One column spine, with a Details column (issue #142).** Every band shares
-  the same eight columns — **Institution · Type · Name · Amount · Details ·
-  Due · Linked · As Of** — so Due, Linked, and As Of line up down the whole
-  sheet and you can scan one column for freshness or due dates. The leading
-  four keep fixed `<col>` widths. A band a spine column doesn't apply to shows
+  the same nine columns — **Institution · Type · Name · Amount · Details ·
+  Due · Linked · As Of · Portal** — so Due, Linked, As Of, and Portal line
+  up down the whole sheet and you can scan one column for freshness or due
+  dates. The leading four keep fixed `<col>` widths. A band a spine column doesn't apply to shows
   "-" there (Cash has no Due or Linked; Assets no Due). Linked is a card's
   payment account, a loan's secured asset, or, on an asset row, the loans
   secured against it. Assets show As Of like the other bands.
@@ -925,6 +937,17 @@ independently drag-reorderable; debt↔asset equity/LTV pairing
   The layouts live in `web/routes/holdings.py` (`_SPINE`, `_DETAILS`, built
   with `grouped_sheet.compound_column()`); since every band has the same
   spine, no row needs a filler cell.
+- **Portal (issue #155).** The holding's institution's sign-in page, shown as
+  its host (`chase.com ↗`) and opened in a new tab, so updating a stale
+  balance (As Of, just left of it) is one click away. The link belongs to the
+  institution, not the row (`institution_portals`): editing it on one holding
+  sets it for every holding at that bank, and a blank value clears it. A bare
+  domain gets `https://`; anything that isn't a plain http(s) address is
+  refused — including a `user@` part or a backslash, either of which would
+  make the label (the host) differ from where the link goes. Read-only
+  (greyed) on a holding with no institution, or one whose name has no
+  letters or digits to match on. The CLI side is
+  `fintrack institutions`.
 - **Details fields stay cells.** Each field is still labeled, colored (stale,
   negative, muted blank), and click-to-edit on its own: in edit mode an
   editable field opens its editor inside its grid track (the same input/select
@@ -1472,6 +1495,7 @@ and `--snapshot` (defaults to the sole snapshot; required when several exist):
 ```
 snapshots  list|add|copy|rename|delete
 accounts   list|add|edit|delete
+institutions [list] | set <name> <url> | clear <name> | open <name>   # portal links (#155)
 balance    set <account> <amount> [--date] | history <account>
 import     <files…> [--account NAME]   # without it, the account is picked per file
 staging    list | confirm <id> | reject <id>

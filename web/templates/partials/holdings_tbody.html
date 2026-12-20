@@ -1,13 +1,13 @@
 {# Holdings table body — ONE table, one column spine shared by all four bands
    (issue #142):
 
-       Institution · Type · Name · Amount · Details · Due · Linked · As Of
+       Institution · Type · Name · Amount · Details · Due · Linked · As Of · Portal
 
-   so Due, Linked, and As Of line up down the whole sheet. Details is a
+   so Due, Linked, As Of, and Portal line up down the whole sheet. Details is a
    compound column: each band's own fields on one line of a CSS grid whose
    track widths fit the values shown, labeled by the band's header on the same
    template (grouped_sheet.compound_column / fit_track_widths, built in
-   web/routes/holdings.py). Every row spans the same eight columns
+   web/routes/holdings.py). Every row spans the same nine columns
    (plus the actions column in edit mode), so no row needs a filler cell.
    Cells map by column key (group.col_keys) and Details fields by field key —
    never by position. #}
@@ -163,6 +163,11 @@
         {% set right = i in group.right_align %}
         {% if colkey == 'details' %}
             {{ details_cell(group, row) }}
+        {% elif colkey == 'portal' and row.portal_url and not edit_mode %}
+            {# The institution's sign-in page (#155), in a new tab. #}
+            <td class="{{ sheet.cell_class() }}"><a href="{{ row.portal_url }}" target="_blank" rel="noopener noreferrer"
+                data-portal-link title="Open {{ row.institution }}'s sign-in page"
+                class="text-blue-600 hover:underline dark:text-blue-400">{{ cell }}<span aria-hidden="true"> ↗</span></a></td>
         {% elif edit_mode and field and es == row.source and er == row.ref and ef == field %}
             {{ editor(row, field, right) }}
         {% elif edit_mode and field %}

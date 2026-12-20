@@ -61,7 +61,7 @@ the script endpoints for bank userscripts).
 
 - `fintrack/core/` — engine/FK pragma, unified models (single MetaData), the holdings supertype/subtype CRUD helper (`holdings.py`), config paths, formatting
 - `fintrack/ledger/` — statement importer (OFX/CSV, normalization, dedup, near-duplicate matching, per-file account matching), duplicate scan, spending-alert checks, classifier, ledger repositories
-- `fintrack/accounts/` — unified accounts repository, balance_history, OFX account matching
+- `fintrack/accounts/` — unified accounts repository, balance_history, OFX account matching, institution portal links
 - `fintrack/budget/` — budget entries, recurrence/proration engine
 - `fintrack/networth/` — assets/debts, key-number and funding calculations, liquidity-tier totals + equity pairs
 - `fintrack/projections/` — multi-month balance projection engine + estimators
@@ -216,11 +216,13 @@ the script endpoints for bank userscripts).
 - **Holdings direction.** Holdings unifies the Accounts and Assets sheets into
   one spreadsheet, split into four **group-based** bands — Cash · Credit Cards ·
   Loans · Assets — using a shared Institution·Type·Name·Amount·Details·Due·
-  Linked·As Of·Portal spine (#142), so Due/Linked/As Of line up across bands
-  ("-" where they don't apply). Portal (#155) is the holding's institution's
-  sign-in link, stored once per institution (`institution_portals`, matched by
-  normalized name; `fintrack/accounts/portals.py`), so editing it on one row
-  sets it for every holding at that bank; only http(s) URLs are stored.
+  Linked·As Of·Portal spine (#142; Portal #155), so Due/Linked/As Of line up
+  across bands ("-" where they don't apply). Portal is the holding's
+  institution's sign-in link, stored once per institution
+  (`institution_portals`, `fintrack/accounts/portals.py`), matched by
+  `fintrack/core/names.py` `name_key` — the one institution-name rule, shared
+  with statement matching — so editing it on one row sets it for every
+  holding at that bank; only plain http(s) URLs are stored.
   Details is a **compound column**
   (`grouped_sheet.compound_column()`): the band's own fields on one line of a
   CSS grid, labeled in the band's header on the same template, with track

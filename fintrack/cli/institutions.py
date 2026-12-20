@@ -5,12 +5,12 @@ import click
 
 from fintrack.accounts.portals import (
     get_portal_urls,
-    institution_key,
     list_portals,
     portal_url,
     set_portal,
 )
 from fintrack.cli.helpers import echo_table, pass_cli
+from fintrack.core.names import name_key
 
 
 @click.group(invoke_without_command=True)
@@ -50,15 +50,14 @@ def institutions_set(cli, institution, url):
         try:
             set_portal(conn, snapshot_id, institution, url)
         except ValueError as e:
-            raise click.BadParameter(str(e)) from None
-        known = any(
-            institution_key(p["institution"]) == institution_key(institution)
-            and p["holdings"]
+            raise click.ClickException(str(e)) from e
+        holdings_by_key = {
+            name_key(p["institution"]): p["holdings"]
             for p in list_portals(conn, snapshot_id)
-        )
+        }
         saved = portal_url(get_portal_urls(conn, snapshot_id), institution)
     click.echo(f"{institution}: {saved}")
-    if not known:
+    if not holdings_by_key.get(name_key(institution)):
         click.echo(f"No holding names {institution} yet; the link shows once one does.")
 
 

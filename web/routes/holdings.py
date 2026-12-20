@@ -11,10 +11,11 @@ there is no data migration, and the debt↔asset equity/LTV pairing is untouched
 
 The leading columns — Institution · Type · Name · Amount — and the trailing
 Due · Linked · As Of · Portal slots sit in the same slot positions in every
-group so they align down the whole table; each group fills the middle slots with its own
-columns (blank slots pad the shorter groups). Each group carries its own header
-row and shows its subtotal in its heading band; a master footer closes the table
-with the two totals that matter — Liquid and Net worth (`calculations.tiered_totals`).
+group so they align down the whole table; each group fills the middle slots
+with its own columns (blank slots pad the shorter groups). Each group carries
+its own header row and shows its subtotal in its heading band; a master footer
+closes the table with the two totals that matter — Liquid and Net worth
+(`calculations.tiered_totals`).
 
 Inline editing mirrors the Accounts/Assets pages (click a cell -> cell_edit
 swaps the tbody with that cell in edit mode -> the input posts to update ->
@@ -48,6 +49,7 @@ from fintrack.accounts.repository import (
     update_account,
 )
 from fintrack.core.formatting import fmt_day_ordinal, fmt_money
+from fintrack.core.names import name_key
 from fintrack.core.types import (
     ACCOUNT_TYPE_OPTIONS,
     ASSET_TYPE_OPTIONS,
@@ -106,9 +108,9 @@ _TYPE_LABELS: dict[str, str] = HOLDING_TYPE_LABELS
 #   Institution · Type · Name · Amount · Details · Due · Linked · As Of · Portal
 #
 # so Due, Linked, As Of, and Portal line up across bands (a band they don't
-# apply to shows "-"). Details is a compound column: each band's own fields on one
-# line of a CSS grid (grouped_sheet.compound_column), labeled by the band's
-# header on the same template. Its track widths are sized from the values
+# apply to shows "-"). Details is a compound column: each band's own fields on
+# one line of a CSS grid (grouped_sheet.compound_column), labeled by the
+# band's header on the same template. Its track widths are sized from the values
 # shown on each render (grouped_sheet.fit_track_widths), so nothing clips.
 # ---------------------------------------------------------------------------
 _SPINE: list[tuple[str, str, bool, int]] = [
@@ -271,7 +273,7 @@ _CREDIT_COL_FIELD = [
 ]
 _ALWAYS_EDITABLE = ("institution", "type", "name")
 # Portal's edit field: not a holding field — it sets the institution's link.
-PORTAL_FIELD = "portal_url"
+_PORTAL_FIELD = "portal_url"
 
 
 def _account_col_fields(a: dict) -> dict:
@@ -285,18 +287,17 @@ def _account_col_fields(a: dict) -> dict:
     # as derived/read-only.
     col_field = _CREDIT_COL_FIELD if is_credit else _CASH_COL_FIELD
     always = _ALWAYS_EDITABLE + ("balance",) if is_credit else _ALWAYS_EDITABLE
-    m = {
+    return {
         col_key: field
         for col_key, field in col_field
         if field in always or account_field_editable(a, field)
-    }
-    return m | _portal_col_field(a)
+    } | _portal_col_field(a)
 
 
 def _portal_col_field(entity: dict) -> dict:
     """Portal edits the link of the holding's institution (#155), so it is
-    editable only once the holding names one."""
-    return {"portal": PORTAL_FIELD} if entity.get("institution") else {}
+    editable only once the holding names one that a link can be keyed by."""
+    return {"portal": _PORTAL_FIELD} if name_key(entity.get("institution")) else {}
 
 
 def _asset_col_fields(e: dict) -> dict:
@@ -609,7 +610,7 @@ def _account_row(
         "statement_due_day_of_month": _raw(a.get("statement_due_day_of_month")),
         "paymentAccountRef": _raw(a.get("paymentAccountRef")),
         "minimum_balance": _raw(a.get("minimum_balance")),
-        PORTAL_FIELD: values["portal_url"] or "",
+        _PORTAL_FIELD: values["portal_url"] or "",
     }
     return group_key, _make_row(
         values,
@@ -710,7 +711,7 @@ def _asset_row(
         "source": e.get("source") or "",
         "annualReturnRate": _raw(e.get("annualReturnRate")),
         "monthlyContribution": _raw(e.get("monthlyContribution")),
-        PORTAL_FIELD: values["portal_url"] or "",
+        _PORTAL_FIELD: values["portal_url"] or "",
     }
     row = _make_row(
         values,
@@ -745,8 +746,7 @@ def _all_rows(ctx: dict, today: date) -> dict[str, list[dict]]:
     rate_meta = ctx.get("rate_meta")
     now = datetime.now(UTC)
     account_display = ctx["account_display_by_id"]
-    with current_app.config["engine"].connect() as conn:
-        portal_urls = get_portal_urls(conn, ctx["snapshot_id"])
+    portal_urls = ctx["portal_urls"]
 
     # Funding needed for cash (liquid) accounts only, matching the Accounts page.
     funding_by_id = {
@@ -991,6 +991,15 @@ def _tbody_ctx(rows_by_group, ctx: dict, filters_active=False, **editing) -> dic
     }
 
 
+def _holdings_context(snapshot_id: int, filename: str, edit_mode: bool) -> dict:
+    """The shared page context plus what only Holdings shows: the
+    institutions' portal links (#155)."""
+    ctx = get_common_context(snapshot_id, filename, edit_mode)
+    with current_app.config["engine"].connect() as conn:
+        ctx["portal_urls"] = get_portal_urls(conn, snapshot_id)
+    return ctx
+
+
 def _render_tbody(snapshot_id, filename, error=None, edit_mode=True, **editing):
     """Render just the tbody (for cell_edit / update / price-refresh HTMX swaps).
 
@@ -998,7 +1007,7 @@ def _render_tbody(snapshot_id, filename, error=None, edit_mode=True, **editing):
     refresh routes pass the page's real edit state so the swapped-in tbody keeps
     (or omits) its edit affordances to match.
     """
-    ctx = get_common_context(snapshot_id, filename, edit_mode=edit_mode)
+    ctx = _holdings_context(snapshot_id, filename, edit_mode)
     rows_by_group = _all_rows(ctx, datetime.now().astimezone().date())
     tbody = _tbody_ctx(
         rows_by_group,
@@ -1021,7 +1030,7 @@ def _edit_mode_flag() -> bool:
 def holdings_view(filename):
     snapshot_id = validate_snapshot(filename)
     edit_mode = request.args.get("edit") == "1"
-    ctx = get_common_context(snapshot_id, filename, edit_mode)
+    ctx = _holdings_context(snapshot_id, filename, edit_mode)
     ctx["active_tab"] = "holdings"
 
     rows_by_group = _all_rows(ctx, datetime.now().astimezone().date())
@@ -1098,7 +1107,7 @@ def _coerce(source: str, field: str, value_raw: str) -> tuple:
         return value_raw, None
     if field == "unit":
         return (value_raw.upper() or "USD"), None
-    if field == PORTAL_FIELD:
+    if field == _PORTAL_FIELD:
         try:
             return normalize_url(value_raw), None
         except ValueError as e:
@@ -1140,7 +1149,7 @@ def update(filename: str, source: str, ref: int):
     engine = current_app.config["engine"]
     try:
         with engine.connect() as conn:
-            if field == PORTAL_FIELD:
+            if field == _PORTAL_FIELD:
                 set_portal(conn, snapshot_id, entity["institution"], value)
             elif source == "account":
                 update_account(

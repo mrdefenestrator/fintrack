@@ -28,6 +28,7 @@ import yaml
 from sqlalchemy import Connection
 
 from fintrack.core.config import INSTITUTION_ALIASES_CONFIG, INSTITUTIONS_DIR
+from fintrack.core.names import name_key
 from fintrack.core.types import AccountMeta
 from fintrack.ledger.importer.csv_parser import detect_institution_config
 from fintrack.ledger.importer.ofx import extract_ofx_metadata
@@ -128,18 +129,13 @@ def load_aliases(path: str | Path | None = None) -> list[set[str]]:
         data = yaml.safe_load(f) or {}
     groups = []
     for name, aliases in data.items():
-        names = {_norm(name)} | {_norm(a) for a in aliases or []}
+        names = {name_key(name)} | {name_key(a) for a in aliases or []}
         groups.append({n for n in names if len(n) >= _MIN_NAME_LEN})
     return groups
 
 
-def _norm(text: str | None) -> str:
-    """Lowercase letters and digits only: "U.S. Bank" -> "usbank"."""
-    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
-
-
 def _bank_names(institution: str | None, aliases: list[set[str]]) -> set[str]:
-    own = _norm(institution)
+    own = name_key(institution)
     if len(own) < _MIN_NAME_LEN:
         return set()
     names = {own}
@@ -177,7 +173,7 @@ def _name_has_digits(name: str | None, digits: str) -> bool:
 
 def _name_words(name: str | None) -> str:
     """A holding name without its digits: "Sapphire Card [0886]" -> "sapphirecard"."""
-    return _norm(re.sub(r"\d", "", name or ""))
+    return name_key(re.sub(r"\d", "", name or ""))
 
 
 def match_account(
@@ -245,8 +241,8 @@ def _match_by_clues(
     meta = facts.get("meta") or {}
     group = _GROUP_FOR_OFX_TYPE.get(meta.get("account_type") or "")
     candidates = [a for a in accounts if group is None or a.get("group_key") == group]
-    fname = _norm(facts["filename"])
-    org = _norm(meta.get("institution"))
+    fname = name_key(facts["filename"])
+    org = name_key(meta.get("institution"))
     digits = _filename_digits(facts["filename"])
     if meta.get("last4"):
         digits.add(meta["last4"])

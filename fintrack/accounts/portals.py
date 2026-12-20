@@ -2,11 +2,11 @@
 
 A link belongs to the institution, not a holding, so every holding at that
 bank shows it. Institutions are matched by name with case, spaces and
-punctuation ignored ("U.S. Bank" = "US Bank"), the same rule statement
-matching uses. Links are snapshot-scoped, like the holdings that name them.
+punctuation ignored ("U.S. Bank" = "US Bank"): `name_key`, the same rule
+statement matching uses. Links are snapshot-scoped, like the holdings that
+name them.
 """
 
-import re
 from typing import TypedDict
 from urllib.parse import urlsplit
 
@@ -14,6 +14,7 @@ from sqlalchemy import Connection, delete, func, select
 from sqlalchemy.dialects.sqlite import insert
 
 from fintrack.core.models import holdings, institution_portals
+from fintrack.core.names import name_key
 
 _URL_HINT = "Enter a web address, like https://www.chase.com"
 
@@ -24,17 +25,14 @@ class Portal(TypedDict):
     holdings: int  # how many holdings name this institution
 
 
-def institution_key(name: str | None) -> str:
-    """The matching key for an institution name (lowercase letters/digits)."""
-    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
-
-
 def normalize_url(raw: str | None) -> str | None:
     """A portal URL as stored: trimmed, https:// added to a bare domain.
 
     None for blank (clears the link). Raises ValueError for anything that
-    isn't an http(s) address with a real host, so a stored link is always
-    safe to put in an href."""
+    isn't a plain http(s) address with a real host, so a stored link is
+    always safe to put in an href, and its label (the host) is where it
+    goes: no user:password@ part, and no backslash, which browsers read as
+    "/" but urlsplit doesn't."""
     text = (raw or "").strip()
     if not text:
         return None
@@ -42,10 +40,12 @@ def normalize_url(raw: str | None) -> str | None:
         text = f"https://{text}"
     parts = urlsplit(text)
     host = parts.hostname or ""
+    labels = host.split(".")
     if (
         parts.scheme.lower() not in ("http", "https")
-        or any(c.isspace() or not c.isprintable() for c in text)
-        or not ("." in host or host == "localhost")
+        or any(c.isspace() or not c.isprintable() or c == "\\" for c in text)
+        or "@" in parts.netloc
+        or not (host == "localhost" or (len(labels) > 1 and all(labels)))
     ):
         raise ValueError(_URL_HINT)
     try:
@@ -73,7 +73,7 @@ def get_portal_urls(conn: Connection, snapshot_id: int) -> dict[str, str]:
 
 def portal_url(urls: dict[str, str], institution: str | None) -> str | None:
     """The link for an institution from get_portal_urls(), if any."""
-    key = institution_key(institution)
+    key = name_key(institution)
     return urls.get(key) if key else None
 
 
@@ -84,7 +84,7 @@ def set_portal(
 
     The url goes through normalize_url (ValueError when it isn't one); a
     blank institution name is a ValueError too."""
-    key = institution_key(institution)
+    key = name_key(institution)
     if not key:
         raise ValueError("Institution is required")
     url = normalize_url(url)
@@ -123,7 +123,7 @@ def list_portals(conn: Connection, snapshot_id: int) -> list[Portal]:
         .group_by(holdings.c.institution)
         .order_by(holdings.c.institution)
     ):
-        key = institution_key(name)
+        key = name_key(name)
         if not key:
             continue
         first, total = named.get(key, (name, 0))

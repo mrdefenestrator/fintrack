@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import create_engine
 
+from fintrack.accounts.portals import get_portal_urls, set_portal
 from fintrack.accounts.repository import add_account
 from fintrack.core.db import init_db
 from fintrack.insights import debt
@@ -1220,8 +1221,6 @@ def test_loans_show_monthly_interest_and_payoff(client, db_engine):
 
 
 def _set_portal(db_engine, institution, url):
-    from fintrack.accounts.portals import set_portal
-
     with db_engine.connect() as conn:
         set_portal(conn, 1, institution, url)
 
@@ -1255,8 +1254,6 @@ def test_portal_edit_sets_the_institutions_link(client, db_engine):
         data={"field": "portal_url", "value": "chase.com"},
     )
     assert resp.status_code == 200
-    from fintrack.accounts.portals import get_portal_urls
-
     with db_engine.connect() as conn:
         assert get_portal_urls(conn, 1) == {"chase": "https://chase.com"}
     # The card at the same bank picks it up too.
@@ -1293,6 +1290,21 @@ def test_portal_needs_an_institution(client, db_engine):
         data={"field": "portal_url", "value": "https://example.com"},
     )
     assert resp.status_code == 422
+
+
+def test_portal_needs_a_name_it_can_match_on(client, db_engine):
+    """An institution with no letters or digits ("—") can't key a link, so
+    its Portal cell is read-only; one in another script can."""
+    with db_engine.connect() as conn:
+        dash = add_asset_entry(
+            conn, 1, {"kind": "asset", "name": "Art", "institution": "—"}
+        )
+        bank = add_asset_entry(
+            conn, 1, {"kind": "asset", "name": "Gold", "institution": "招商银行"}
+        )
+    body = client.get("/s/finances/holdings?edit=1").get_data(as_text=True)
+    assert f"/holdings/cell/asset/{dash}?field=portal_url" not in body
+    assert f"/holdings/cell/asset/{bank}?field=portal_url" in body
 
 
 def test_portal_on_loans_and_assets(client, db_engine):

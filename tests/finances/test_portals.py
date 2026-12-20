@@ -7,7 +7,6 @@ from sqlalchemy import create_engine
 
 from fintrack.accounts.portals import (
     get_portal_urls,
-    institution_key,
     list_portals,
     normalize_url,
     portal_label,
@@ -17,6 +16,7 @@ from fintrack.accounts.portals import (
 from fintrack.accounts.repository import add_account
 from fintrack.cli import cli
 from fintrack.core.db import init_db
+from fintrack.core.names import name_key
 from fintrack.snapshots.repository import (
     copy_snapshot,
     create_snapshot,
@@ -55,6 +55,12 @@ def test_normalize_url(raw, stored):
         "https://chase .com",
         "https://chase.com:abc",
         "data:text/html,hi",
+        "mailto:a@b.com",
+        "https://user:pw@chase.com",
+        "https://chase.com\\@evil.com",
+        "https://.",
+        "https://chase.",
+        "https://.com",
     ],
 )
 def test_normalize_url_rejects_non_web_addresses(raw):
@@ -62,9 +68,17 @@ def test_normalize_url_rejects_non_web_addresses(raw):
         normalize_url(raw)
 
 
-def test_institution_key_ignores_case_and_punctuation():
-    assert institution_key("U.S. Bank") == institution_key("us bank") == "usbank"
-    assert institution_key(None) == ""
+def test_name_key_ignores_case_and_punctuation_in_any_script():
+    assert name_key("U.S. Bank") == name_key("us bank") == "usbank"
+    assert name_key("招商银行") == "招商银行"
+    assert name_key("Société Générale") == name_key("SOCIÉTÉ GÉNÉRALE")
+    assert name_key("—") == name_key(None) == ""
+
+
+def test_non_latin_institutions_get_links(conn):
+    sid = create_snapshot(conn, "s")
+    set_portal(conn, sid, "招商银行", "cmbchina.com")
+    assert portal_url(get_portal_urls(conn, sid), "招商银行") == "https://cmbchina.com"
 
 
 def test_portal_label_is_the_host():

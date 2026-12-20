@@ -220,9 +220,10 @@ Single `MetaData` in `fintrack/core/models.py`.
   per `(entry_id, effective_from)`, cascades with the entry.
 - **institution_portals** — an institution's sign-in link (#155): `url`
   (http/https only, so it is always safe in an `href`), unique per
-  `(snapshot_id, institution_key)`. The key is the institution name with case,
-  spaces, and punctuation dropped (`"U.S. Bank"` = `"US Bank"`), matching
-  `holdings.institution` the same way statement matching does; `institution`
+  `(snapshot_id, institution_key)`. The key is the institution name with
+  case, spaces, and punctuation dropped (`"U.S. Bank"` = `"US Bank"`; letters
+  in any script count), matching `holdings.institution` by the same rule as
+  statement matching (`fintrack/core/names.py` `name_key`); `institution`
   keeps the name as last entered. Keyed by name rather than referenced by the
   holdings, so renaming a holding's institution picks up (or drops) the link,
   and a link outlives the last holding at that bank. Cascades with the
@@ -902,9 +903,9 @@ independently drag-reorderable; debt↔asset equity/LTV pairing
 
 - **One column spine, with a Details column (issue #142).** Every band shares
   the same nine columns — **Institution · Type · Name · Amount · Details ·
-  Due · Linked · As Of · Portal** — so Due, Linked, As Of, and Portal line up
-  down the whole sheet and you can scan one column for freshness or due dates. The leading
-  four keep fixed `<col>` widths. A band a spine column doesn't apply to shows
+  Due · Linked · As Of · Portal** — so Due, Linked, As Of, and Portal line
+  up down the whole sheet and you can scan one column for freshness or due
+  dates. The leading four keep fixed `<col>` widths. A band a spine column doesn't apply to shows
   "-" there (Cash has no Due or Linked; Assets no Due). Linked is a card's
   payment account, a loan's secured asset, or, on an asset row, the loans
   secured against it. Assets show As Of like the other bands.
@@ -941,8 +942,11 @@ independently drag-reorderable; debt↔asset equity/LTV pairing
   balance (As Of, just left of it) is one click away. The link belongs to the
   institution, not the row (`institution_portals`): editing it on one holding
   sets it for every holding at that bank, and a blank value clears it. A bare
-  domain gets `https://`; anything that isn't an http(s) address is refused.
-  Read-only (greyed) on a holding with no institution. The CLI side is
+  domain gets `https://`; anything that isn't a plain http(s) address is
+  refused — including a `user@` part or a backslash, either of which would
+  make the label (the host) differ from where the link goes. Read-only
+  (greyed) on a holding with no institution, or one whose name has no
+  letters or digits to match on. The CLI side is
   `fintrack institutions`.
 - **Details fields stay cells.** Each field is still labeled, colored (stale,
   negative, muted blank), and click-to-edit on its own: in edit mode an

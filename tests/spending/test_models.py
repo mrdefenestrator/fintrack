@@ -25,6 +25,8 @@ def test_all_tables_created(engine):
         "budget_entry_versions",
         "balance_history",
         "price_cache",
+        "users",
+        "auth_settings",
     }
     assert expected == table_names
 

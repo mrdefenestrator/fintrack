@@ -55,7 +55,9 @@ uv run alembic revision --autogenerate -m "description"
 Environment: `FINTRACK_DB` (SQLite path, default `fintrack.db`),
 `FINTRACK_PORT` (default 5003), `ANTHROPIC_API_KEY` (optional — classification
 degrades to a warning without it), `FINTRACK_API_TOKEN` (optional — turns on
-the script endpoints for bank userscripts).
+the script endpoints for bank userscripts), `FINTRACK_SECRET_KEY` (optional —
+session signing key; generated and kept in the DB otherwise).
+The web UI needs a signed-in user: `uv run python fintrack.py user add <name>`.
 
 ## Project Structure
 
@@ -66,6 +68,7 @@ the script endpoints for bank userscripts).
 - `fintrack/networth/` — assets/debts, key-number and funding calculations, liquidity-tier totals + equity pairs
 - `fintrack/projections/` — multi-month balance projection engine + estimators
 - `fintrack/insights/` — Overview numbers (web landing page + `status`), cash flow, spending alerts, stale data, debt and cards, year in review, and their thresholds (`settings.py`)
+- `fintrack/auth/` — self-contained web sign-in (tables, UserStore, login views, request guard); imports nothing else from fintrack
 - `fintrack/snapshots/`, `fintrack/migrate/` (legacy one-time import), `fintrack/cli/` (one module per command group)
 - `web/` — Flask app, routes/, Jinja2/Tailwind/HTMX templates; `web/static/src/`
   is the Tailwind input, `web/static/dist/` the built (gitignored) assets
@@ -327,6 +330,17 @@ the script endpoints for bank userscripts).
 - SQLite runs with `foreign_keys=ON`; snapshot FKs cascade, ownership refs
   (payment_account_ref, auto_account_ref, secured_asset_ref) do not. Those
   refs are composite (`(ref, snapshot_id)`), so they can't cross snapshots.
+- **Sign-in** (#175, DESIGN.md "Authentication"): every web page needs a
+  signed-in user; `static`, the auth pages and the token-protected `api`
+  blueprint are the only exemptions — keep new endpoints inside the guard.
+  `fintrack/auth/` must stay self-contained (no imports from the rest of
+  fintrack) so other apps can reuse it. Passwords are salted scrypt hashes;
+  sessions are signed cookies checked against `users.session_version`. Unsafe
+  methods from another site are refused by `Sec-Fetch-Site`/`Origin`, not
+  form tokens. Users come only from the CLI (`fintrack user …`); never add a
+  first-visit setup page. Look up existing snapshots in web code through
+  `web/routes/access.py` (the hook for per-user snapshot access), not
+  `list_snapshots`/`get_snapshot_id` directly.
 - Legacy spending/finances data enters only via `fintrack migrate-legacy`,
   never via Alembic upgrade of an old DB.
 
@@ -334,6 +348,11 @@ the script endpoints for bank userscripts).
 
 - E2e tests point `ANTHROPIC_BASE_URL` at a closed port — keep it that way so
   tests can never call the real API.
+- Every page needs sign-in. `app.test_client()` starts signed in
+  (`tests/conftest.py`); use `anonymous_client(app)` to test signed-out
+  behavior. E2e servers must get `SERVER_ENV` and `prepare_db()` from
+  `tests/e2e/auth.py`; a context built with `browser.new_context()` needs
+  `sign_in(context)`, and urllib seeding requests need `COOKIE_HEADER`.
 - Don't use generic `button[type=submit]` selectors in e2e tests: the header
   edit-mode toggle is a submit button.
 - Killing `uv run` can orphan its python child — check for stale servers on

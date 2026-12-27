@@ -96,3 +96,52 @@ def test_static_only_handler_serves_static_files(handler):
 def test_static_only_handler_refuses_app_pages(handler):
     assert handler(_event("/"), None)["statusCode"] == 404
     assert handler(_event("/s/Dense/holdings"), None)["statusCode"] == 404
+
+
+@pytest.fixture
+def app_handler(monkeypatch, tmp_path):
+    """The preview's app function, on a fresh DB with one user."""
+    monkeypatch.setenv("FINTRACK_DB", str(tmp_path / "t.db"))
+    import lambda_handler
+    from web.app import create_app
+
+    app = create_app(db_path=str(tmp_path / "t.db"))
+    app.extensions["auth"].store.add_user("demo", "demo-password")
+    monkeypatch.setattr(lambda_handler, "_STATIC_ONLY", False)
+    monkeypatch.setattr(lambda_handler, "_app", app)
+    monkeypatch.setattr(lambda_handler, "_cold_start", lambda: None)
+    return lambda_handler.handler
+
+
+def test_app_handler_carries_the_session_cookie(app_handler):
+    """Function URLs pass cookies as a list each way, not as headers (#175)."""
+    body = "username=demo&password=demo-password"
+    login = app_handler(
+        {
+            "requestContext": {"http": {"method": "POST", "path": "/login"}},
+            "headers": {
+                "host": "app.example.test",
+                "content-type": "application/x-www-form-urlencoded",
+            },
+            "rawQueryString": "",
+            "body": body,
+        },
+        None,
+    )
+    assert login["statusCode"] == 302
+    assert "Set-Cookie" not in login["headers"]
+    [cookie] = login["cookies"]
+    assert cookie.startswith("fintrack_session=") and "Secure" in cookie
+
+    def get(path, cookies):
+        event = {
+            "requestContext": {"http": {"method": "GET", "path": path}},
+            "headers": {"host": "app.example.test"},
+            "rawQueryString": "",
+        }
+        if cookies:
+            event["cookies"] = cookies
+        return app_handler(event, None)["statusCode"]
+
+    assert get("/", None) == 302
+    assert get("/", [cookie.split(";", 1)[0]]) == 200

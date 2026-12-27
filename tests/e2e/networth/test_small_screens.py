@@ -5,6 +5,8 @@ rows."""
 
 import pytest
 
+from tests.e2e.auth import sign_in
+
 pytestmark = pytest.mark.e2e
 
 PORTRAIT = (390, 844)
@@ -128,6 +130,7 @@ def test_scroller_is_isolated_on_touch_screens(browser, flask_server):
         ctx = browser.new_context(
             viewport={"width": 390, "height": 844}, has_touch=touch, is_mobile=touch
         )
+        sign_in(ctx)
         page = ctx.new_page()
         page.goto(f"{flask_server}/s/test_finances/holdings")
         scroller = page.locator(".table-scroll-container")

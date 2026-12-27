@@ -1,0 +1,63 @@
+{#- fintrack's sign-in page (#175); overrides fintrack/auth's plain default.
+    Standalone, not base.html: the header needs a snapshot and a signed-in
+    user. -#}
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#1e40af">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="fintrack">
+    <title>Sign in · fintrack</title>
+    <script>
+        (function() {
+            var t = localStorage.getItem('theme') || 'system';
+            if (t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                document.documentElement.classList.add('dark');
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='dist/tailwind.css') }}">
+</head>
+
+<body class="h-full flex flex-col bg-gray-50 dark:bg-gray-900 text-gray-800 dark:text-gray-100">
+    <header class="bg-blue-800 text-white shadow shrink-0">
+        <div class="px-4 py-3 font-semibold tracking-tight">fintrack</div>
+    </header>
+    <main class="flex-1 flex items-start justify-center px-4 pt-16 phone:pt-6">
+        <form method="post" action="{{ url_for('auth.login') }}" data-login-form
+            class="w-full max-w-xs bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm p-6 flex flex-col gap-4">
+            <h1 class="text-lg font-semibold">Sign in</h1>
+            {% if no_users %}
+            <p class="text-sm text-gray-600 dark:text-gray-300" data-login-setup>
+                No users yet. {{ setup_hint }}
+            </p>
+            {% endif %}
+            {% if error %}
+            <p class="text-sm text-red-600 dark:text-red-400" role="alert" data-login-error>{{ error }}</p>
+            {% endif %}
+            <input type="hidden" name="next" value="{{ next }}">
+            <label class="flex flex-col gap-1 text-sm">
+                <span class="text-gray-600 dark:text-gray-300">Username</span>
+                <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false"
+                    value="{{ username }}" required {% if not username %}autofocus{% endif %}
+                    class="px-2 py-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400">
+            </label>
+            <label class="flex flex-col gap-1 text-sm">
+                <span class="text-gray-600 dark:text-gray-300">Password</span>
+                <input name="password" type="password" autocomplete="current-password" required
+                    {% if username %}autofocus{% endif %}
+                    class="px-2 py-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400">
+            </label>
+            <button type="submit" data-login-submit
+                class="mt-1 px-3 py-1.5 bg-blue-600 text-white text-sm font-medium rounded hover:bg-blue-700">Sign in</button>
+        </form>
+    </main>
+</body>
+
+</html>

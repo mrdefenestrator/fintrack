@@ -59,6 +59,7 @@ from fintrack.cli.networth import (
 from fintrack.cli.projections import project
 from fintrack.cli.reconcile import transactions
 from fintrack.cli.recurring import recurring
+from fintrack.cli.users import user
 
 for command in (
     status,
@@ -84,6 +85,7 @@ for command in (
     transactions,
     recurring,
     serve,
+    user,
     migrate_legacy,
 ):
     cli.add_command(command)

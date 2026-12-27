@@ -4,11 +4,14 @@ All front-end assets are served by the app itself (web/static/dist/, built by
 `npm run build`). This wraps pytest-playwright's ``context`` fixture so any
 request to a host other than the local test server is aborted and fails the
 test, which keeps a CDN <script>/<link> from creeping back into a template.
+It also starts the context signed in (tests/e2e/auth.py).
 """
 
 from urllib.parse import urlparse
 
 import pytest
+
+from tests.e2e.auth import sign_in
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
@@ -26,6 +29,7 @@ def context(context):
             route.abort()
 
     context.route("**/*", _guard)
+    sign_in(context)
     yield context
     assert not blocked, (
         "Page requested non-local URLs (the app must work offline): "

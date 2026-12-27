@@ -2,7 +2,7 @@
 
 from flask import Blueprint, current_app, redirect, render_template, url_for
 
-from fintrack.snapshots.repository import list_snapshots
+from web.routes.access import allowed_snapshots
 
 status_bp = Blueprint("status", __name__)
 
@@ -11,7 +11,7 @@ status_bp = Blueprint("status", __name__)
 def status_view():
     engine = current_app.config["engine"]
     with engine.connect() as conn:
-        available_files = list_snapshots(conn)
+        available_files = allowed_snapshots(conn)
     return render_template(
         "file_select.html",
         filename="",

@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.auth import COOKIE_HEADER, SERVER_ENV, prepare_db
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 
 # ---------------------------------------------------------------------------
@@ -194,7 +196,9 @@ def _start_server(port: int, db_path: Path) -> subprocess.Popen:
         "ANTHROPIC_API_KEY": "sk-ant-test-key",
         # Port 1 is never open — instant ECONNREFUSED
         "ANTHROPIC_BASE_URL": "http://127.0.0.1:1",
+        **SERVER_ENV,
     }
+    prepare_db(db_path)
     # DEVNULL, not PIPE: nobody drains the pipes, and werkzeug logs one line
     # per request to stderr — once the OS pipe buffer fills, the (single-
     # threaded) server blocks on the write and every request wedges forever.
@@ -231,13 +235,15 @@ def _create_ledger_snapshot(base_url: str) -> None:
 def _form_post(url: str, fields: dict[str, str] | None = None) -> str:
     """POST application/x-www-form-urlencoded and return the response body."""
     data = urllib.parse.urlencode(fields or {}).encode()
-    req = urllib.request.Request(url, data=data)
+    req = urllib.request.Request(url, data=data, headers=COOKIE_HEADER)
     with urllib.request.urlopen(req) as resp:
         return resp.read().decode()
 
 
 def _get(url: str) -> str:
-    with urllib.request.urlopen(url) as resp:
+    with urllib.request.urlopen(
+        urllib.request.Request(url, headers=COOKIE_HEADER)
+    ) as resp:
         return resp.read().decode()
 
 
@@ -275,7 +281,10 @@ def _multipart_post(
     req = urllib.request.Request(
         url,
         data=body,
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            **COOKIE_HEADER,
+        },
     )
     with urllib.request.urlopen(req) as resp:
         return resp.read().decode()

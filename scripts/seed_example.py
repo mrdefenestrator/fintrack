@@ -16,9 +16,10 @@ not already exist, so it is safe to run on every container boot. Intended for
 throwaway PR-preview instances (see the "PR preview environments" section of the
 README) and for kicking the tyres locally:
 
-    FINTRACK_DB=preview.db uv run python scripts/seed_example.py
+    FINTRACK_DB=preview.db FINTRACK_PREVIEW_PASSWORD=... uv run python scripts/seed_example.py
 
-It only ever writes these demo snapshots; it never touches other snapshots.
+It only ever writes these demo snapshots, plus the ``demo`` user when
+FINTRACK_PREVIEW_PASSWORD is set; it never touches other snapshots or users.
 """
 
 import hashlib
@@ -30,6 +31,7 @@ from decimal import Decimal
 from fintrack.accounts.balance_history import latest_point, record_balance
 from fintrack.accounts.portals import set_portal
 from fintrack.accounts.repository import add_account, get_accounts
+from fintrack.auth import AuthError, UserStore
 from fintrack.budget.reconcile import link_transaction
 from fintrack.budget.repository import (
     add_budget_entry,
@@ -38,6 +40,7 @@ from fintrack.budget.repository import (
     update_budget_entry_by_id,
 )
 from fintrack.core.db import get_engine, init_db
+from fintrack.core.models import auth_schema
 from fintrack.ledger.repository.imports import (
     confirm_import,
     create_import,
@@ -1141,6 +1144,25 @@ def main() -> None:
         seed_dense(conn)
         seed_sparse(conn)
         seed_empty(conn)
+    seed_demo_user(UserStore(engine, auth_schema))
+
+
+DEMO_USER = "demo"
+
+
+def seed_demo_user(store: UserStore) -> None:
+    """The preview's sign-in (#175): user ``demo`` with the password in
+    FINTRACK_PREVIEW_PASSWORD (the PR preview passes its PREVIEW_PASSWORD
+    secret). Without it no user is made; add one with `fintrack user add`."""
+    password = os.environ.get("FINTRACK_PREVIEW_PASSWORD")
+    if not password:
+        print("FINTRACK_PREVIEW_PASSWORD unset; no demo user created.")
+        return
+    try:
+        store.add_user(DEMO_USER, password)
+    except AuthError:
+        store.set_password(DEMO_USER, password)
+    print(f"Demo user '{DEMO_USER}' can sign in.")
 
 
 if __name__ == "__main__":

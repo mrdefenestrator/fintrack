@@ -21,17 +21,20 @@ from flask import Flask, g, render_template, request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from fintrack.auth import UserStore, init_auth
 from fintrack.core import formatting
 from fintrack.core.config import CATEGORIES_CONFIG
 from fintrack.core.db import get_engine, init_db
+from fintrack.core.models import auth_schema
 from fintrack.core.types import ACCOUNT_TYPE_OPTIONS
 from fintrack.ledger.repository.categories import seed_categories
-from fintrack.snapshots.repository import list_snapshots
 
 try:
     from .routes import register_blueprints
+    from .routes.access import allowed_snapshots
 except ImportError:
     from routes import register_blueprints
+    from routes.access import allowed_snapshots
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -159,6 +162,16 @@ def create_app(db_path: str | None = None) -> Flask:
 
     _register_filters(app)
     register_blueprints(app)
+    # Sign-in (#175): every page needs a signed-in user except static files
+    # and the script endpoints, which carry their own bearer token.
+    init_auth(
+        app,
+        UserStore(engine, auth_schema),
+        exempt_blueprints=("api",),
+        cookie_name="fintrack_session",
+        secret_key=os.environ.get("FINTRACK_SECRET_KEY") or None,
+        setup_hint="Create one with: fintrack user add <name>",
+    )
 
     @app.context_processor
     def _base_defaults():
@@ -174,7 +187,7 @@ def create_app(db_path: str | None = None) -> Flask:
         if filename is None:
             return {}
         with engine.connect() as conn:
-            available_files = list_snapshots(conn)
+            available_files = allowed_snapshots(conn)
         defaults = {
             "filename": filename,
             "active_file": filename,

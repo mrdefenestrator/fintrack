@@ -40,6 +40,8 @@ Configuration is via environment variables:
 | `FINTRACK_PORT` | `5003` | Web server port |
 | `FINTRACK_STATIC_URL` | — | Serve `/static` files from this origin instead (set only by the PR preview) |
 | `FINTRACK_API_TOKEN` | — | Turns on the token-protected script endpoints for bank userscripts (see `userscripts/README.md`) |
+| `FINTRACK_SECRET_KEY` | generated, kept in the DB | Signs the sign-in session cookie; changing it signs everyone out |
+| `FINTRACK_PREVIEW_PASSWORD` | — | Password for the `demo` user that `scripts/seed_example.py` creates (PR preview) |
 | `ANTHROPIC_API_KEY` | — | Enables merchant classification (optional; imports work without it, classification is skipped with a warning) |
 
 **Privacy:** only normalized merchant names are ever sent to the Claude API —
@@ -48,8 +50,25 @@ never amounts, dates, account details, or raw statement text.
 ## Web UI
 
 ```bash
+uv run python fintrack.py user add <name>   # once: who can sign in
 mise run serve    # http://localhost:5003
 ```
+
+Every page needs a signed-in user (only static files and the bank-userscript
+endpoints, which have their own token, don't). Users are managed from the CLI,
+which works on the database file directly and so is also the way back in after
+a forgotten password:
+
+```bash
+uv run python fintrack.py user list
+uv run python fintrack.py user passwd <name>   # also signs that user out everywhere
+uv run python fintrack.py user remove <name>
+```
+
+Sign-ins last 30 days of inactivity. The app works on `http://` and
+`https://` addresses alike, but over plain HTTP the password crosses the
+network unencrypted — put it behind a TLS proxy (e.g. Caddy) if anything
+besides your own machine can reach it.
 
 The root URL is the snapshot picker; every page lives under
 `/s/<snapshot>/<section>`:
@@ -127,7 +146,11 @@ docker run -p 5003:5003 -v fintrack-data:/app/data fintrack
 
 The container runs `alembic upgrade head` on startup and stores the database
 at `/app/data/fintrack.db` (override with `FINTRACK_DB`). CI publishes the
-image on pushes to `main`.
+image on pushes to `main`. Add a user to sign in with once it's running:
+
+```bash
+docker exec -it <container> .venv/bin/python fintrack.py user add <name>
+```
 
 Set `FINTRACK_PREVIEW_SEED=1` to seed three throwaway demo snapshots on boot,
 so the app has something to show on first load and every render density has a
@@ -143,7 +166,8 @@ FINTRACK_DB=preview.db uv run python scripts/seed_example.py && mise run serve
 ```
 
 The seed is idempotent per snapshot — it skips any that already exist — and
-only ever writes those three demo snapshots.
+only ever writes those three demo snapshots, plus a `demo` user when
+`FINTRACK_PREVIEW_PASSWORD` is set.
 
 ## PR preview environments (AWS Lambda)
 
@@ -159,8 +183,13 @@ The workflow is **inert until configured**: both jobs are skipped while the
 repository, and cost controls, then set the repository variables to activate
 previews.
 
-> **Heads-up:** Lambda Function URLs are **public and unauthenticated** —
-> anyone with the link can view the preview. The preview only ever contains the
+Previews need sign-in like any deployment: user `demo`, with the password in
+the `PREVIEW_PASSWORD` repository secret (Settings → Secrets and variables →
+Actions). Without it the preview deploys with no user and the deploy logs a
+warning.
+
+> **Heads-up:** Lambda Function URLs are **public** — anyone with the link
+> reaches the sign-in page. The preview only ever contains the
 > fake demo households seed data (never a real database), the database is
 > ephemeral (rebuilt on each cold start), and the function is deleted on PR
 > close. First load after idle may take a few seconds. Treat the URL as

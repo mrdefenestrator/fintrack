@@ -11,10 +11,10 @@ target.
 
 Conventions:
 - Every household-owned row is scoped to a snapshot, directly (holdings,
-  budget_entries) or via its holding (imports, transactions,
-  balance_history). merchant_cache, transaction_corrections, and categories
-  are deliberately global: classification knowledge is shared across
-  snapshots.
+  budget_entries, institution_portals, ...) or via its holding (imports,
+  transactions, balance_history). merchant_cache, transaction_corrections,
+  and categories are deliberately global: classification knowledge is
+  shared across snapshots.
 - Detail tables carry denormalized group_key and snapshot_id copies purely
   as composite-FK material: (holding_id, group_key) proves the parent is in
   the right group, and (holding_id, snapshot_id) both scopes cleanup (its
@@ -488,6 +488,32 @@ alert_dismissals = Table(
         "snapshot_id", "category", "month", name="uq_alert_dismissal_category"
     ),
 )
+
+# Institution portal links (issue #155): one sign-in URL per institution, so
+# every holding at that bank links to it. Keyed by the institution as typed on
+# holdings, normalized by fintrack.core.names.name_key as statement matching
+# does (case, spaces and punctuation ignored: "U.S. Bank" = "US Bank");
+# `institution` keeps the name as last entered, for display. Snapshot-scoped
+# like the holdings that name it.
+institution_portals = Table(
+    "institution_portals",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column(
+        "snapshot_id",
+        Integer,
+        ForeignKey("snapshots.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("institution_key", String, nullable=False),
+    Column("institution", String, nullable=False),
+    Column("url", String, nullable=False),
+    Column("created_at", DateTime, default=_utcnow),
+    UniqueConstraint(
+        "snapshot_id", "institution_key", name="uq_institution_portal_key"
+    ),
+)
+
 
 categories = Table(
     "categories",

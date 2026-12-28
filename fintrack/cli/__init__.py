@@ -32,6 +32,7 @@ def cli(ctx, db_path, snapshot_name):
 
 
 from fintrack.cli.alerts import alerts
+from fintrack.cli.institutions import institutions
 from fintrack.cli.ledger import (
     balance,
     categories,
@@ -64,6 +65,7 @@ for command in (
     alerts,
     snapshots,
     accounts,
+    institutions,
     balance,
     import_cmd,
     staging,

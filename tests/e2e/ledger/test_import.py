@@ -21,6 +21,18 @@ import pytest
 pytestmark = pytest.mark.e2e
 
 
+def _pick_files(page, files) -> None:
+    """Choose files and wait until detect-account's panel has replaced the
+    old one. ledger.js swaps the panel in only after reading the response
+    body, so acting right after the response arrives races the swap (on a
+    slow runner the page still shows the old panel). The old panel is
+    marked first, so the wait ends only once a fresh one is in place."""
+    page.locator("#account-panel").evaluate("el => { el.dataset.stale = '1'; }")
+    with page.expect_response(lambda r: "detect-account" in r.url and r.ok):
+        page.set_input_files("#file-input", files)
+    page.wait_for_selector("#account-panel:not([data-stale])")
+
+
 # ---------------------------------------------------------------------------
 # 1–3  Empty-DB: create-account form is shown
 # ---------------------------------------------------------------------------
@@ -132,9 +144,8 @@ def test_import_upload_ofx_creates_staging_batch(page, import_server, ofx_file):
     """Uploading an OFX file creates a staging batch in the right column."""
     page.goto(f"{import_server}/s/ledger/import")
 
-    # Selecting the file triggers detectAccount() which replaces #account-panel
-    with page.expect_response(lambda r: "detect-account" in r.url):
-        page.set_input_files("#file-input", str(ofx_file))
+    # Selecting the file triggers detectAccounts(), which replaces #account-panel
+    _pick_files(page, str(ofx_file))
 
     # Re-select account after detect-account replaces the panel (loses prior selection)
     page.select_option("select[name='account_id']", label="Test Bank Test Checking")
@@ -187,8 +198,7 @@ def test_import_second_upload_creates_new_staging(page, import_server, ofx_file_
     """Uploading a second, distinct OFX file creates a new staging batch."""
     page.goto(f"{import_server}/s/ledger/import")
 
-    with page.expect_response(lambda r: "detect-account" in r.url):
-        page.set_input_files("#file-input", str(ofx_file_2))
+    _pick_files(page, str(ofx_file_2))
 
     page.select_option("select[name='account_id']", label="Test Bank Test Checking")
 
@@ -218,8 +228,7 @@ def test_import_rejected_file_can_be_reimported(page, import_server, ofx_file_2)
     instead of showing 'already imported'."""
     page.goto(f"{import_server}/s/ledger/import")
 
-    with page.expect_response(lambda r: "detect-account" in r.url):
-        page.set_input_files("#file-input", str(ofx_file_2))
+    _pick_files(page, str(ofx_file_2))
 
     page.select_option("select[name='account_id']", label="Test Bank Test Checking")
 
@@ -246,8 +255,7 @@ def test_import_duplicate_file_shows_already_imported(page, import_server, ofx_f
     rather than creating a second staging batch."""
     page.goto(f"{import_server}/s/ledger/import")
 
-    with page.expect_response(lambda r: "detect-account" in r.url):
-        page.set_input_files("#file-input", str(ofx_file))
+    _pick_files(page, str(ofx_file))
 
     page.select_option("select[name='account_id']", label="Test Bank Test Checking")
 
@@ -271,10 +279,7 @@ def test_import_ofx_detect_account_prefills_institution(
     panel with the institution name ('Chase')."""
     page.goto(f"{import_server}/s/ledger/import")
 
-    with page.expect_response(lambda r: "detect-account" in r.url and r.status == 200):
-        page.set_input_files("#file-input", str(ofx_file_with_institution))
-
-    page.wait_for_selector("#account-panel")
+    _pick_files(page, str(ofx_file_with_institution))
     panel_html = page.locator("#account-panel").inner_html()
     assert "Chase" in panel_html
 
@@ -286,8 +291,7 @@ def test_import_ofx_detect_account_prefills_institution(
 
 def _select_file_and_account(page, import_server, ofx_file):
     page.goto(f"{import_server}/s/ledger/import")
-    with page.expect_response(lambda r: "detect-account" in r.url):
-        page.set_input_files("#file-input", str(ofx_file))
+    _pick_files(page, str(ofx_file))
     page.select_option("select[name='account_id']", label="Test Bank Test Checking")
 
 
@@ -376,10 +380,7 @@ def test_import_batch_picks_an_account_per_file(
     )
 
     page.goto(f"{import_server}/s/ledger/import")
-    with page.expect_response(lambda r: "detect-account" in r.url):
-        page.set_input_files(
-            "#file-input", [str(ofx_file_with_institution), str(later)]
-        )
+    _pick_files(page, [str(ofx_file_with_institution), str(later)])
 
     rows = page.locator(".import-file-row")
     assert rows.count() == 2

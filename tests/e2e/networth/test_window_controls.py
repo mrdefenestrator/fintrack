@@ -8,6 +8,8 @@ makes room. These tests fake that environment with an init script.
 
 import pytest
 
+from tests.e2e.auth import sign_in
+
 pytestmark = pytest.mark.e2e
 
 # iPadOS Safari reports a Mac user agent; touch points tell it apart.
@@ -36,6 +38,7 @@ def _open(browser, flask_server, width, **fake):
         user_agent=_IPAD_UA, viewport={"width": width, "height": 700}
     )
     _fake(context, **fake)
+    sign_in(context)
     page = context.new_page()
     page.goto(f"{flask_server}/s/test_finances/holdings")
     return context, page

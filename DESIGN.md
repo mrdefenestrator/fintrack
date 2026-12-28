@@ -84,6 +84,8 @@ fintrack/
   insights/     overview.py (Overview page + `status` numbers), cash_flow.py
                 (monthly income/spending/savings rate: Trends, Overview, CLI)
   snapshots/    repository.py
+  auth/         self-contained web sign-in: tables, UserStore, login views,
+                request guard (see "Authentication")
   migrate/      legacy.py and yaml_import.py (one-time import adapters)
   cli/          Click command groups and shared CLI helpers
 web/            Flask app: app.py, routes/, templates/, static/
@@ -127,6 +129,10 @@ Single `MetaData` in `fintrack/core/models.py`.
 
 - **snapshots** — `name` (unique), `created_at`. A snapshot is an independent
   household; the whole app is scoped by it.
+- **users** — who can sign in to the web UI (global, not per snapshot):
+  `username` (unique, lower-cased), `password_hash`, `session_version`,
+  `created_at`, `last_login_at`. **auth_settings** — key/value; holds the
+  generated session signing key. Defined by `fintrack/auth/schema.py`.
 - **holdings** (supertype) — every account and asset/debt is one row here,
   carrying only the shared spine: `snapshot_id`, `group_key`
   (`cash|credit_card|loan|asset`), `type` (the liquidity-tier vocabulary),
@@ -350,7 +356,8 @@ Imports stay file-based (OFX/QFX/CSV): no bank-data service (#145).
 Bank userscripts (`userscripts/`, Tampermonkey) run in the user's own
 logged-in browser and send files and balances to two JSON endpoints
 (`web/routes/api.py`), both behind `Authorization: Bearer
-$FINTRACK_API_TOKEN` (unset = off, 403) since the app has no login:
+$FINTRACK_API_TOKEN` (unset = off, 403) — a script can't sign in, so these
+are the one part of the app outside the sign-in guard:
 
 - `POST /s/<snapshot>/api/import` — multipart `file`(s); each file goes
   through the matcher above (or to `account`, by name or id). Files stage for
@@ -842,6 +849,59 @@ capped at 1.0:
   only once or twice is unknown, not irregular, and isn't penalized.
 
 The reasons column names each signal. Still purely local.
+
+## Authentication
+
+Every web page needs a signed-in user (#175). There's no per-user permission
+model: a signed-in user can do everything. The pieces:
+
+- **`fintrack/auth/`** is self-contained (it imports nothing else from
+  fintrack) so another Flask + SQLAlchemy app can adopt it. It defines its
+  tables on the host's `MetaData` (`define_tables`), wraps them in a
+  `UserStore` (the only code that queries them), and `init_auth(app, store,
+  …)` adds `/login` and `/logout` and the request guard. An app restyles the
+  sign-in page by shipping its own `auth/login.html` (fintrack's is
+  `web/templates/auth/login.html`, standalone rather than on `base.html`,
+  whose header needs a snapshot).
+- **Passwords** are stored as Werkzeug's salted scrypt hash. A wrong username
+  costs as long as a wrong password (a dummy hash is checked). Five failures
+  in 15 minutes from one IP address, or for one username, lock that key until
+  the oldest ages out (in-memory, per process).
+- **Sessions** are Flask's signed cookie (`fintrack_session`), holding the
+  user id and their `session_version`. Each request checks both against
+  `users`, so `user passwd` (which bumps the version) or `user remove` signs
+  that user out everywhere. Cookies are HttpOnly, SameSite=Lax, Secure when
+  the request came over HTTPS, and last 30 days, renewed on each request. The
+  signing key is `FINTRACK_SECRET_KEY`, else one generated on first start and
+  kept in `auth_settings`.
+- **The guard** runs first among the URL value preprocessors — before any
+  blueprint's, so `snapshot_scoped`'s lookup never 404s (revealing which
+  snapshot names exist) for someone who isn't signed in. A signed-out GET
+  redirects to `/login?next=<path>` (`next` is kept on-site); an htmx request
+  gets 401 with `HX-Redirect`, so the whole window goes to the sign-in page
+  instead of the form being swapped into a cell. Exempt: `static`, the auth
+  pages, and the `api` blueprint (its own bearer token, `FINTRACK_API_TOKEN`).
+- **Cross-site requests**: POST/PUT/PATCH/DELETE are refused (403) when
+  `Sec-Fetch-Site` is present and not `same-origin`/`none`, or, without it,
+  when `Origin` doesn't match the Host — the check of Go's
+  `http.CrossOriginProtection`. No per-form tokens, so htmx and plain forms
+  work unchanged. Exempt endpoints skip it and must not rely on the cookie.
+- **Users** are managed with `fintrack user add|passwd|list|remove`. The CLI
+  reads the DB file directly and needs no sign-in, which also makes it the
+  recovery path. With no users, the sign-in page says to run `user add`; there
+  is deliberately no first-visit setup page (whoever reached it first would
+  own the app).
+- **Snapshot access** goes through `web/routes/access.py`
+  (`allowed_snapshots`, `allowed_snapshot_id`): every web lookup of an existing
+  snapshot (the picker, `validate_snapshot`, copy/rename/delete). Today each
+  user sees every snapshot; per-user assignment (a `user_snapshots` table,
+  owner/member roles) is a follow-up that changes only that module.
+- **Passkeys** (WebAuthn) are the planned next step, with the password kept as
+  a fallback; they need HTTPS on a real host name (or `localhost`).
+- **PR preview**: `scripts/seed_example.py` creates user `demo` from
+  `FINTRACK_PREVIEW_PASSWORD` (the workflow passes its `PREVIEW_PASSWORD`
+  secret); the Lambda handler carries the cookie through the Function URL's
+  separate `cookies` lists.
 
 ## Web UI
 
@@ -1512,6 +1572,7 @@ income | expenses  [--month YYYY-MM] | add [--from YYYY-MM] | edit <i> [--from Y
 project    [--from YYYY-MM] [--months N] [--estimate] [--changes] [--month YYYY-MM]
 migrate-legacy …
 serve      [--port]
+user       list | add <name> [--password-stdin] | passwd <name> [--password-stdin] | remove <name>
 ```
 
 `budget`, `income` and `expenses` print the Budget sheet's columns for the
@@ -1546,6 +1607,12 @@ and testable) and only ever reads the legacy databases:
 - Unit tests by domain under `tests/`; e2e Playwright tests under `tests/e2e/`
   (marked `e2e`). E2e classifier tests point `ANTHROPIC_BASE_URL` at a closed
   port so no real API calls can escape.
+- Sign-in in tests: `tests/conftest.py` makes `app.test_client()` start signed
+  in (`fintrack.auth.testing.SignedInClient`); sign-in tests use
+  `anonymous_client(app)`. E2e servers share one signing key and first user
+  (`tests/e2e/auth.py`), so a pre-signed cookie works on all of them; the
+  `context` fixture adds it, and `sign_in(context)` does for contexts a test
+  builds itself.
 - `mise run test` = format check + lint (ruff, 88 cols, E501 ignored) + unit
   tests with coverage + e2e.
 - GitHub Actions runs the same tasks and publishes the Docker image
@@ -1562,4 +1629,4 @@ and testable) and only ever reads the legacy databases:
   and unattended Playwright/Selenium scraping (blocked by banks, needs stored
   passwords, fails silently).
 - Market-driven investment returns; variable-rate debt modeling.
-- Multi-currency; multi-user auth.
+- Multi-currency; per-user permissions beyond which snapshots a user sees.

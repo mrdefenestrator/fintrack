@@ -8,7 +8,7 @@ from flask import abort, current_app, g
 from fintrack.core import tables
 from fintrack.core.loader import load_finances_from_db
 from fintrack.networth import calculations
-from fintrack.snapshots.repository import get_snapshot_id, list_snapshots
+from web.routes.access import allowed_snapshot_id, allowed_snapshots
 
 
 def snapshot_scoped(bp):
@@ -45,7 +45,7 @@ def validate_snapshot(filename: str) -> int:
         abort(400, description="Invalid snapshot name")
     engine = current_app.config["engine"]
     with engine.connect() as conn:
-        snapshot_id = get_snapshot_id(conn, filename)
+        snapshot_id = allowed_snapshot_id(conn, filename)
     if snapshot_id is None:
         abort(404, description=f"Snapshot not found: {filename}")
     return snapshot_id
@@ -55,7 +55,7 @@ def get_default_filename() -> str:
     """Return the name of the first available snapshot, or ''."""
     engine = current_app.config["engine"]
     with engine.connect() as conn:
-        names = list_snapshots(conn)
+        names = allowed_snapshots(conn)
     return names[0] if names else ""
 
 
@@ -84,7 +84,7 @@ def get_common_context(
     engine = current_app.config["engine"]
     with engine.connect() as conn:
         data = load_finances_from_db(conn, snapshot_id, budget_as_of=budget_as_of)
-        available_files = list_snapshots(conn)
+        available_files = allowed_snapshots(conn)
 
     accs = data.get("accounts") or []
     budget = data.get("budget") or []

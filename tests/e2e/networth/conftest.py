@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.auth import SERVER_ENV, prepare_db
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 FIXTURE_YAML = PROJECT_ROOT / "tests" / "finances" / "fixtures" / "test_finances.yaml"
 
@@ -38,6 +40,7 @@ def _seed_db(db_path: Path) -> None:
     from fintrack.migrate.yaml_import import import_yaml
     from fintrack.snapshots.repository import delete_snapshot, get_snapshot_id
 
+    prepare_db(db_path)
     engine = create_engine(f"sqlite:///{db_path}", future=True)
     init_db(engine)
     with engine.connect() as conn:
@@ -65,6 +68,7 @@ def flask_server(tmp_path_factory):
         "FINTRACK_DB": str(db_path),
         "FINTRACK_PORT": str(port),
         "FLASK_DEBUG": "0",
+        **SERVER_ENV,
     }
 
     # DEVNULL, not PIPE: nobody drains the pipes, and werkzeug logs one line

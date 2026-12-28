@@ -9,9 +9,9 @@ from fintrack.snapshots.repository import (
     create_snapshot,
     delete_snapshot,
     get_snapshot_id,
-    list_snapshots,
     rename_snapshot,
 )
+from web.routes.access import allowed_snapshot_id, allowed_snapshots
 
 files_bp = Blueprint("files", __name__, url_prefix="/files")
 
@@ -67,7 +67,7 @@ def copy():
 
     engine = current_app.config["engine"]
     with engine.connect() as conn:
-        from_id = get_snapshot_id(conn, source)
+        from_id = allowed_snapshot_id(conn, source)
         if from_id is None:
             abort(404, description=f"Source snapshot not found: {source}")
         if get_snapshot_id(conn, dest_name) is not None:
@@ -87,7 +87,7 @@ def rename():
 
     engine = current_app.config["engine"]
     with engine.connect() as conn:
-        snap_id = get_snapshot_id(conn, old_name)
+        snap_id = allowed_snapshot_id(conn, old_name)
         if snap_id is None:
             abort(404, description=f"Snapshot not found: {old_name}")
         if get_snapshot_id(conn, new_name) is not None:
@@ -101,11 +101,11 @@ def delete():
     name = request.form.get("name", "").strip()
     engine = current_app.config["engine"]
     with engine.connect() as conn:
-        snap_id = get_snapshot_id(conn, name)
+        snap_id = allowed_snapshot_id(conn, name)
         if snap_id is None:
             abort(404, description=f"Snapshot not found: {name}")
         delete_snapshot(conn, snap_id)
-        remaining = list_snapshots(conn)
+        remaining = allowed_snapshots(conn)
 
     if remaining:
         return _navigate_to_snapshot(remaining[0])

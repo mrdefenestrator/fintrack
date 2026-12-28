@@ -13,6 +13,8 @@ import sys
 
 import pytest
 
+from tests.e2e.auth import SERVER_ENV
+
 from .conftest import PROJECT_ROOT, _free_port, _wait_for_server
 
 pytestmark = pytest.mark.e2e
@@ -31,6 +33,7 @@ def prefixed_server(flask_server, _db_path):
         "FINTRACK_PORT": str(port),
         "FINTRACK_STATIC_URL": flask_server,
         "FLASK_DEBUG": "0",
+        **SERVER_ENV,
     }
     proc = subprocess.Popen(
         [sys.executable, "-m", "web.app"],

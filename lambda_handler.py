@@ -102,6 +102,10 @@ def handler(event, context):
         cgi_key = "HTTP_" + key.upper().replace("-", "_")
         if cgi_key not in ("HTTP_CONTENT_TYPE", "HTTP_CONTENT_LENGTH"):
             environ[cgi_key] = value
+    # Function URLs (payload 2.0) send request cookies in their own list, not
+    # as a Cookie header. The sign-in session (#175) is a cookie.
+    if event.get("cookies"):
+        environ["HTTP_COOKIE"] = "; ".join(event["cookies"])
 
     # Call Flask via WSGI
     response_started = []
@@ -125,7 +129,13 @@ def handler(event, context):
     # Check if the response is binary
     content_type = ""
     out_headers = {}
+    cookies = []
     for key, value in response_headers:
+        # A headers dict holds one value per name; Set-Cookie can repeat, so
+        # payload 2.0 takes cookies as their own list.
+        if key.lower() == "set-cookie":
+            cookies.append(value)
+            continue
         out_headers[key] = value
         if key.lower() == "content-type":
             content_type = value
@@ -141,4 +151,5 @@ def handler(event, context):
         if is_binary
         else body_bytes.decode("utf-8"),
         "isBase64Encoded": is_binary,
+        "cookies": cookies,
     }

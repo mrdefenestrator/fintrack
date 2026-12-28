@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign in</title>
+    <style>
+        body { font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; }
+        form { display: grid; gap: .75rem; width: min(20rem, 90vw); }
+        input, button { font: inherit; padding: .5rem; }
+        .error { color: #b91c1c; }
+    </style>
+</head>
+<body>
+    <form method="post" action="{{ url_for('auth.login') }}">
+        <h1>Sign in</h1>
+        {% if no_users %}<p>No users yet. {{ setup_hint }}</p>{% endif %}
+        {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+        <input type="hidden" name="next" value="{{ next }}">
+        <label>Username <input name="username" autocomplete="username" value="{{ username }}" required autofocus></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">Sign in</button>
+    </form>
+</body>
+</html>

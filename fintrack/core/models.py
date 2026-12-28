@@ -54,6 +54,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 
+from fintrack.auth.schema import define_tables as define_auth_tables
 from fintrack.core.types import (
     ASSET_GROUP_TYPES,
     CASH_TYPES,
@@ -636,3 +637,10 @@ balance_history = Table(
     ),
     UniqueConstraint("account_id", "as_of", "source", name="uq_balance_history_point"),
 )
+
+# Sign-in (#175): users and the session signing key. Global like categories —
+# users aren't scoped to a snapshot. Defined by the self-contained
+# fintrack.auth package on this MetaData so Alembic sees them.
+auth_schema = define_auth_tables(metadata)
+users = auth_schema.users
+auth_settings = auth_schema.settings
